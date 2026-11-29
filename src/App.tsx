@@ -19,6 +19,8 @@ import { createTranslator, getSavedLanguage, saveLanguage } from './i18n/locale'
 import type { SupportedLanguage } from './i18n/strings';
 import { FoodSearchService } from './network/foodSearchService';
 import { DiaryScreen } from './ui/diary/DiaryScreen';
+import { BarcodeScannerModal } from './ui/diary/BarcodeScannerModal';
+import { BarcodeProductDialog, type BarcodeSavedPayload } from './ui/diary/BarcodeProductDialog';
 import { FoodsScreen } from './ui/foods/FoodsScreen';
 
 type TabKey = 'diary' | 'foods' | 'settings';
@@ -52,6 +54,11 @@ export const App: React.FC<AppProps> = ({ database, foodSearchService }) => {
 
   const [snackbar, setSnackbar] = useState<SnackbarMessage | null>(null);
   const snackbarTimerRef = useRef<number | null>(null);
+  const [showBarcodeScanner, setShowBarcodeScanner] = useState(false);
+  const [activeBarcode, setActiveBarcode] = useState<string | null>(null);
+  const [barcodeMealType, setBarcodeMealType] = useState<MealTypeValue>(() =>
+    defaultMealTypeForNow(),
+  );
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -264,11 +271,51 @@ export const App: React.FC<AppProps> = ({ database, foodSearchService }) => {
     [showSnackbar, t],
   );
 
-  const handleOpenBarcodePlaceholder = useCallback(
-    (_mealType: MealTypeValue) => {
-      showSnackbar(t('barcode_scanner_title'));
+  const handleOpenBarcodeScan = useCallback((mealType: MealTypeValue) => {
+    setBarcodeMealType(mealType);
+    setShowBarcodeScanner(true);
+  }, []);
+
+  const handleSaveBarcodeProduct = useCallback(
+    async (payload: BarcodeSavedPayload) => {
+      setActiveBarcode(null);
+      const savedCandidate = await foodRepository.saveScannedProduct({
+        barcode: payload.barcode,
+        name: payload.name,
+        brand: payload.brand,
+        grams: payload.grams,
+        kcalPer100g: payload.kcalPer100g,
+        proteinPer100g: payload.proteinPer100g,
+        fatPer100g: payload.fatPer100g,
+        carbsPer100g: payload.carbsPer100g,
+        sourceType: payload.sourceType,
+      });
+      const dbName =
+        payload.sourceType === FoodSource.OPEN_FOOD_FACTS ||
+        payload.sourceType === FoodSource.USDA
+          ? payload.name
+          : '';
+      const entry: DiaryEntry = {
+        dateKey: selectedDateKey,
+        foodName: payload.name,
+        grams: payload.grams,
+        kcalPer100g: payload.kcalPer100g,
+        proteinPer100g: payload.proteinPer100g,
+        fatPer100g: payload.fatPer100g,
+        carbsPer100g: payload.carbsPer100g,
+        sourceType: payload.sourceType,
+        isApprox: false,
+        createdAt: Date.now(),
+        mealType: payload.mealType,
+        dbProductName: dbName,
+        barcode: payload.barcode,
+      };
+      await db.insertDiaryEntry(entry);
+      await foodRepository.recordDiaryEntryUsed(entry, savedCandidate.cacheKey);
+      await Promise.all([refreshDiary(selectedDateKey), refreshLibraries()]);
+      showSnackbar(t('barcode_saved_snackbar', payload.name));
     },
-    [showSnackbar, t],
+    [db, foodRepository, refreshDiary, refreshLibraries, selectedDateKey, showSnackbar, t],
   );
 
   return (
@@ -297,7 +344,7 @@ export const App: React.FC<AppProps> = ({ database, foodSearchService }) => {
             onRepeatEntry={(entry) => void handleRepeatEntry(entry)}
             onToggleHistoryFavorite={(history) => void handleToggleHistoryFavorite(history)}
             onOpenAiAnalyze={handleOpenAiPlaceholder}
-            onOpenBarcodeScan={handleOpenBarcodePlaceholder}
+            onOpenBarcodeScan={handleOpenBarcodeScan}
           />
         )}
 
@@ -348,6 +395,31 @@ export const App: React.FC<AppProps> = ({ database, foodSearchService }) => {
           </div>
         )}
       </main>
+
+      {showBarcodeScanner && (
+        <BarcodeScannerModal
+          t={t}
+          onDismiss={() => {
+            setShowBarcodeScanner(false);
+            showSnackbar(t('barcode_cancelled'));
+          }}
+          onDetected={(code) => {
+            setShowBarcodeScanner(false);
+            setActiveBarcode(code);
+          }}
+        />
+      )}
+
+      {activeBarcode && (
+        <BarcodeProductDialog
+          barcode={activeBarcode}
+          initialMealType={barcodeMealType}
+          foodRepository={foodRepository}
+          t={t}
+          onDismiss={() => setActiveBarcode(null)}
+          onSave={(payload) => void handleSaveBarcodeProduct(payload)}
+        />
+      )}
 
       <Snackbar item={snackbar} onDismiss={dismissSnackbar} />
 
