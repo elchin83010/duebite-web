@@ -18,7 +18,10 @@ import {
 import { createTranslator, getSavedLanguage, saveLanguage } from './i18n/locale';
 import type { SupportedLanguage } from './i18n/strings';
 import { FoodSearchService } from './network/foodSearchService';
+import { GeminiFoodClient } from './network/geminiFoodClient';
+import { AiFoodResolver } from './domain/aiFoodResolver';
 import { DiaryScreen } from './ui/diary/DiaryScreen';
+import { AiFoodAnalyzeDialog } from './ui/diary/AiFoodDialog';
 import { BarcodeScannerModal } from './ui/diary/BarcodeScannerModal';
 import { BarcodeProductDialog, type BarcodeSavedPayload } from './ui/diary/BarcodeProductDialog';
 import { FoodsScreen } from './ui/foods/FoodsScreen';
@@ -28,9 +31,10 @@ type TabKey = 'diary' | 'foods' | 'settings';
 export interface AppProps {
   database?: AppDatabase;
   foodSearchService?: FoodSearchService;
+  geminiClient?: GeminiFoodClient;
 }
 
-export const App: React.FC<AppProps> = ({ database, foodSearchService }) => {
+export const App: React.FC<AppProps> = ({ database, foodSearchService, geminiClient: injectedGemini }) => {
   const db = useMemo(() => database ?? new AppDatabase(), [database]);
   const searchService = useMemo(
     () => foodSearchService ?? new FoodSearchService(),
@@ -39,6 +43,14 @@ export const App: React.FC<AppProps> = ({ database, foodSearchService }) => {
   const foodRepository = useMemo(
     () => new FoodRepository(db, searchService),
     [db, searchService],
+  );
+  const geminiClient = useMemo(
+    () => injectedGemini ?? new GeminiFoodClient(),
+    [injectedGemini],
+  );
+  const aiFoodResolver = useMemo(
+    () => new AiFoodResolver(foodRepository),
+    [foodRepository],
   );
 
   const [selectedTab, setSelectedTab] = useState<TabKey>('diary');
@@ -54,6 +66,10 @@ export const App: React.FC<AppProps> = ({ database, foodSearchService }) => {
 
   const [snackbar, setSnackbar] = useState<SnackbarMessage | null>(null);
   const snackbarTimerRef = useRef<number | null>(null);
+  const [showAiDialog, setShowAiDialog] = useState(false);
+  const [aiInitialMealType, setAiInitialMealType] = useState<MealTypeValue>(() =>
+    defaultMealTypeForNow(),
+  );
   const [showBarcodeScanner, setShowBarcodeScanner] = useState(false);
   const [activeBarcode, setActiveBarcode] = useState<string | null>(null);
   const [barcodeMealType, setBarcodeMealType] = useState<MealTypeValue>(() =>
@@ -264,11 +280,24 @@ export const App: React.FC<AppProps> = ({ database, foodSearchService }) => {
     [showSnackbar],
   );
 
-  const handleOpenAiPlaceholder = useCallback(
-    (_mealType: MealTypeValue) => {
-      showSnackbar(t('ai_dialog_title'));
+  const handleOpenAiAnalyze = useCallback((mealType: MealTypeValue) => {
+    setAiInitialMealType(mealType);
+    setShowAiDialog(true);
+  }, []);
+
+  const handleSaveAiEntries = useCallback(
+    async (entriesToSave: DiaryEntry[], usedCandidates: FoodCandidate[]) => {
+      setShowAiDialog(false);
+      for (const candidate of usedCandidates) {
+        await foodRepository.markCandidateUsed(candidate);
+      }
+      await db.insertDiaryEntries(entriesToSave);
+      for (const entry of entriesToSave) {
+        await foodRepository.recordDiaryEntryUsed(entry);
+      }
+      await Promise.all([refreshDiary(selectedDateKey), refreshLibraries()]);
     },
-    [showSnackbar, t],
+    [db, foodRepository, refreshDiary, refreshLibraries, selectedDateKey],
   );
 
   const handleOpenBarcodeScan = useCallback((mealType: MealTypeValue) => {
@@ -343,7 +372,7 @@ export const App: React.FC<AppProps> = ({ database, foodSearchService }) => {
             onDeleteEntry={(entry) => void handleDeleteEntry(entry)}
             onRepeatEntry={(entry) => void handleRepeatEntry(entry)}
             onToggleHistoryFavorite={(history) => void handleToggleHistoryFavorite(history)}
-            onOpenAiAnalyze={handleOpenAiPlaceholder}
+            onOpenAiAnalyze={handleOpenAiAnalyze}
             onOpenBarcodeScan={handleOpenBarcodeScan}
           />
         )}
@@ -395,6 +424,25 @@ export const App: React.FC<AppProps> = ({ database, foodSearchService }) => {
           </div>
         )}
       </main>
+
+      {showAiDialog && (
+        <AiFoodAnalyzeDialog
+          selectedDateKey={selectedDateKey}
+          initialMealType={aiInitialMealType}
+          geminiApiKey={settings.geminiApiKey}
+          geminiModel={settings.geminiModel}
+          usdaApiKey={settings.usdaApiKey}
+          languageTag={language}
+          geminiClient={geminiClient}
+          aiFoodResolver={aiFoodResolver}
+          foodRepository={foodRepository}
+          t={t}
+          onDismiss={() => setShowAiDialog(false)}
+          onSaveEntries={(entriesToSave, usedCandidates) =>
+            void handleSaveAiEntries(entriesToSave, usedCandidates)
+          }
+        />
+      )}
 
       {showBarcodeScanner && (
         <BarcodeScannerModal
