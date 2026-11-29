@@ -1,0 +1,661 @@
+import React, { useMemo, useState } from 'react';
+import {
+  IconAdd,
+  IconDelete,
+  IconEdit,
+  IconSearch,
+  IconStar,
+  IconStarOutline,
+} from '../../components/Icons';
+import { Modal } from '../../components/Modal';
+import type { FoodRepository } from '../../data/foodRepository';
+import {
+  calculateMacros,
+  formatNumber,
+  parseNonNegativeDouble,
+  parsePositiveDouble,
+} from '../../domain/nutritionCalculator';
+import {
+  FoodSource,
+  cachedFoodToCandidate,
+  foodSourceLabelKey,
+  historyKeyFor,
+  type CachedFood,
+  type CustomFood,
+  type FoodCandidate,
+  type FoodSearchResult,
+} from '../../domain/types';
+import type { Translator } from '../../i18n/locale';
+
+type SourceFilter = 'ALL' | 'CUSTOM' | 'CACHE' | 'USDA' | 'OPEN_FOOD_FACTS';
+
+export interface FoodsScreenProps {
+  customFoods: CustomFood[];
+  cachedFoods: CachedFood[];
+  foodRepository: FoodRepository;
+  usdaApiKey: string;
+  favoriteKeys: Set<string>;
+  t: Translator;
+  onToggleFavorite: (candidate: FoodCandidate) => void;
+  onInsertCustomFood: (food: CustomFood) => void;
+  onUpdateCustomFood: (food: CustomFood) => void;
+  onDeleteCustomFood: (food: CustomFood) => void;
+  onLogCandidateToDiary: (candidate: FoodCandidate, grams: number) => void;
+}
+
+export const FoodsScreen: React.FC<FoodsScreenProps> = ({
+  customFoods,
+  cachedFoods,
+  foodRepository,
+  usdaApiKey,
+  favoriteKeys,
+  t,
+  onToggleFavorite,
+  onInsertCustomFood,
+  onUpdateCustomFood,
+  onDeleteCustomFood,
+  onLogCandidateToDiary,
+}) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeFilter, setActiveFilter] = useState<SourceFilter>('ALL');
+  const [isSearching, setIsSearching] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [searchResult, setSearchResult] = useState<FoodSearchResult | null>(null);
+
+  const [showCreateDialog, setShowCreateDialog] = useState(false);
+  const [editingFood, setEditingFood] = useState<CustomFood | null>(null);
+  const [loggingCandidate, setLoggingCandidate] = useState<FoodCandidate | null>(null);
+
+  const triggerSearch = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const q = searchQuery.trim();
+    if (!q) {
+      setHasSearched(false);
+      setSearchResult(null);
+      return;
+    }
+    setIsSearching(true);
+    setHasSearched(true);
+    try {
+      const res = await foodRepository.searchFoods(q, usdaApiKey, { includeRemote: true });
+      setSearchResult(res);
+    } finally {
+      setIsSearching(false);
+    }
+  };
+
+  const filteredSearchItems = useMemo(() => {
+    const list = searchResult?.items ?? [];
+    switch (activeFilter) {
+      case 'ALL':
+        return list;
+      case 'CUSTOM':
+        return list.filter((i) => i.sourceType === FoodSource.CUSTOM);
+      case 'CACHE':
+        return list.filter((i) => i.fromCache);
+      case 'USDA':
+        return list.filter((i) => i.sourceType === FoodSource.USDA);
+      case 'OPEN_FOOD_FACTS':
+        return list.filter((i) => i.sourceType === FoodSource.OPEN_FOOD_FACTS);
+    }
+  }, [searchResult, activeFilter]);
+
+  return (
+    <div className="stack">
+      {/* Search Bar */}
+      <form className="row" onSubmit={triggerSearch}>
+        <div className="field-input-wrap" style={{ flex: 1 }}>
+          <IconSearch size={18} className="muted" />
+          <input
+            type="search"
+            className="field-input"
+            value={searchQuery}
+            onChange={(e) => {
+              const v = e.target.value;
+              setSearchQuery(v);
+              if (!v.trim()) {
+                setHasSearched(false);
+                setSearchResult(null);
+              }
+            }}
+            placeholder={t('search_foods_hint')}
+          />
+          {searchQuery.length > 0 && (
+            <button
+              type="button"
+              className="icon-btn icon-btn-sm"
+              aria-label={t('btn_clear')}
+              onClick={() => {
+                setSearchQuery('');
+                setHasSearched(false);
+                setSearchResult(null);
+              }}
+            >
+              ✕
+            </button>
+          )}
+        </div>
+        <button
+          type="submit"
+          className="btn btn-tonal"
+          disabled={!searchQuery.trim() || isSearching}
+        >
+          {t('btn_search')}
+        </button>
+      </form>
+
+      {hasSearched && (
+        <div className="chip-row">
+          {(
+            [
+              ['ALL', 'filter_all'],
+              ['USDA', 'source_usda'],
+              ['OPEN_FOOD_FACTS', 'source_off'],
+              ['CACHE', 'source_cache'],
+              ['CUSTOM', 'source_custom'],
+            ] as const
+          ).map(([filter, labelKey]) => (
+            <button
+              key={filter}
+              type="button"
+              className={`chip ${activeFilter === filter ? 'selected' : ''}`}
+              onClick={() => setActiveFilter(filter)}
+            >
+              {t(labelKey)}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {isSearching ? (
+        <div className="row" style={{ justifyContent: 'center', padding: '20px 0' }}>
+          <span className="spinner" />
+          <span className="text-sm">{t('foods_searching')}</span>
+        </div>
+      ) : hasSearched ? (
+        <div className="stack">
+          {searchResult?.offlineFallback ? (
+            <div className="banner-warning">{t('foods_offline_notice')}</div>
+          ) : searchResult?.warningMessage ? (
+            <div className="banner-warning">
+              {t('foods_partial_error', searchResult.warningMessage)}
+            </div>
+          ) : null}
+
+          <h2 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>
+            {t('foods_search_results_title', filteredSearchItems.length)}
+          </h2>
+
+          {filteredSearchItems.length === 0 ? (
+            <div className="card-subtle muted text-sm" style={{ padding: 16 }}>
+              {t('foods_search_empty')}
+            </div>
+          ) : (
+            filteredSearchItems.map((candidate) => {
+              const favKey = historyKeyFor({
+                foodName: candidate.name,
+                sourceType: candidate.sourceType,
+                cacheKey: candidate.cacheKey,
+                barcode: candidate.barcode,
+              });
+              return (
+                <SearchFoodCard
+                  key={candidate.cacheKey}
+                  candidate={candidate}
+                  isFavorite={favoriteKeys.has(favKey)}
+                  t={t}
+                  onToggleFavorite={() => onToggleFavorite(candidate)}
+                  onLog={() => setLoggingCandidate(candidate)}
+                />
+              );
+            })
+          )}
+
+          <div className="attribution-footer">{t('foods_attribution_note')}</div>
+        </div>
+      ) : (
+        <div className="stack">
+          {/* My Custom Foods */}
+          <div className="row-between">
+            <h2 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 700 }}>
+              {t('foods_my_title')}
+            </h2>
+            <button
+              type="button"
+              className="btn btn-tonal"
+              onClick={() => setShowCreateDialog(true)}
+            >
+              <IconAdd size={18} />
+              {t('btn_add')}
+            </button>
+          </div>
+
+          {customFoods.length === 0 ? (
+            <div className="card-subtle muted text-sm" style={{ padding: 16 }}>
+              {t('foods_empty')}
+            </div>
+          ) : (
+            customFoods.map((food) => {
+              const asCandidate: FoodCandidate = {
+                cacheKey: `custom:${food.id}`,
+                name: food.name,
+                brand: '',
+                kcalPer100g: food.kcalPer100g,
+                proteinPer100g: food.proteinPer100g,
+                fatPer100g: food.fatPer100g,
+                carbsPer100g: food.carbsPer100g,
+                sourceType: FoodSource.CUSTOM,
+                fromCache: false,
+                barcode: food.barcode,
+                lastGrams: food.lastGrams,
+              };
+              const favKey = historyKeyFor({
+                foodName: asCandidate.name,
+                sourceType: asCandidate.sourceType,
+                cacheKey: asCandidate.cacheKey,
+                barcode: asCandidate.barcode,
+              });
+              const isFavorite = favoriteKeys.has(favKey);
+              return (
+                <div key={`custom_${food.id}`} className="card row" style={{ padding: '10px 12px' }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 600 }}>{food.name}</div>
+                    <div className="muted text-xs" style={{ marginTop: 2 }}>
+                      {t(
+                        'food_per_100g_summary',
+                        formatNumber(food.kcalPer100g, 0),
+                        formatNumber(food.proteinPer100g),
+                        formatNumber(food.fatPer100g),
+                        formatNumber(food.carbsPer100g),
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className={`icon-btn icon-btn-sm ${isFavorite ? 'text-primary' : ''}`}
+                    aria-label={t('cd_favorite')}
+                    onClick={() => onToggleFavorite(asCandidate)}
+                  >
+                    {isFavorite ? <IconStar size={18} /> : <IconStarOutline size={18} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-tonal"
+                    style={{ minHeight: 34, padding: '4px 12px', fontSize: '0.82rem' }}
+                    onClick={() => setLoggingCandidate(asCandidate)}
+                  >
+                    {t('btn_add_to_diary')}
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    aria-label={t('cd_edit')}
+                    onClick={() => setEditingFood(food)}
+                  >
+                    <IconEdit size={18} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    aria-label={t('cd_delete')}
+                    onClick={() => onDeleteCustomFood(food)}
+                  >
+                    <IconDelete size={18} />
+                  </button>
+                </div>
+              );
+            })
+          )}
+
+          {/* Offline Cache */}
+          <h3 style={{ margin: '8px 0 0', fontSize: '1rem', fontWeight: 700 }}>
+            {t('foods_cache_title', cachedFoods.length)}
+          </h3>
+
+          {cachedFoods.length === 0 ? (
+            <div className="card-subtle muted text-sm" style={{ padding: 16 }}>
+              {t('foods_cache_empty')}
+            </div>
+          ) : (
+            cachedFoods.map((cached) => {
+              const candidate = cachedFoodToCandidate(cached);
+              const favKey = historyKeyFor({
+                foodName: candidate.name,
+                sourceType: candidate.sourceType,
+                cacheKey: candidate.cacheKey,
+                barcode: candidate.barcode,
+              });
+              return (
+                <SearchFoodCard
+                  key={`cache_${cached.cacheKey}`}
+                  candidate={candidate}
+                  isFavorite={favoriteKeys.has(favKey)}
+                  t={t}
+                  onToggleFavorite={() => onToggleFavorite(candidate)}
+                  onLog={() => setLoggingCandidate(candidate)}
+                />
+              );
+            })
+          )}
+
+          <div className="attribution-footer">{t('foods_attribution_note')}</div>
+        </div>
+      )}
+
+      {/* Create Custom Food */}
+      {showCreateDialog && (
+        <CustomFoodDialog
+          title={t('dialog_new_food_title')}
+          initialFood={null}
+          t={t}
+          onDismiss={() => setShowCreateDialog(false)}
+          onSave={(name, kcal, protein, fat, carbs) => {
+            onInsertCustomFood({
+              name,
+              kcalPer100g: kcal,
+              proteinPer100g: protein,
+              fatPer100g: fat,
+              carbsPer100g: carbs,
+              createdAt: Date.now(),
+              isFavorite: false,
+              lastGrams: 100,
+              lastUsedAt: 0,
+              barcode: '',
+            });
+            setShowCreateDialog(false);
+          }}
+        />
+      )}
+
+      {/* Edit Custom Food */}
+      {editingFood && (
+        <CustomFoodDialog
+          title={t('dialog_edit_food_title')}
+          initialFood={editingFood}
+          t={t}
+          onDismiss={() => setEditingFood(null)}
+          onSave={(name, kcal, protein, fat, carbs) => {
+            onUpdateCustomFood({
+              ...editingFood,
+              name,
+              kcalPer100g: kcal,
+              proteinPer100g: protein,
+              fatPer100g: fat,
+              carbsPer100g: carbs,
+            });
+            setEditingFood(null);
+          }}
+        />
+      )}
+
+      {/* Log Candidate Grams */}
+      {loggingCandidate && (
+        <LogCandidateGramsDialog
+          candidate={loggingCandidate}
+          t={t}
+          onDismiss={() => setLoggingCandidate(null)}
+          onConfirm={(grams) => {
+            onLogCandidateToDiary(loggingCandidate, grams);
+            setLoggingCandidate(null);
+          }}
+        />
+      )}
+    </div>
+  );
+};
+
+const SearchFoodCard: React.FC<{
+  candidate: FoodCandidate;
+  isFavorite: boolean;
+  t: Translator;
+  onToggleFavorite: () => void;
+  onLog: () => void;
+}> = ({ candidate, isFavorite, t, onToggleFavorite, onLog }) => (
+  <div className="card row" style={{ padding: '10px 12px' }}>
+    <div style={{ flex: 1, minWidth: 0 }}>
+      <div style={{ fontWeight: 600, fontSize: '0.94rem', wordBreak: 'break-word' }}>
+        {candidate.name}
+      </div>
+      {candidate.brand && <div className="muted text-xs truncate">{candidate.brand}</div>}
+      <div className="muted text-xs" style={{ marginTop: 2 }}>
+        {t(
+          'food_per_100g_summary',
+          formatNumber(candidate.kcalPer100g, 0),
+          formatNumber(candidate.proteinPer100g),
+          formatNumber(candidate.fatPer100g),
+          formatNumber(candidate.carbsPer100g),
+        )}
+      </div>
+      <div className="chip-wrap" style={{ gap: 6, marginTop: 4 }}>
+        <span className="tag tag-secondary">{t(foodSourceLabelKey(candidate.sourceType))}</span>
+        {candidate.fromCache && <span className="tag tag-secondary">{t('source_cache')}</span>}
+      </div>
+    </div>
+    <button
+      type="button"
+      className={`icon-btn icon-btn-sm ${isFavorite ? 'text-primary' : ''}`}
+      aria-label={t('cd_favorite')}
+      onClick={onToggleFavorite}
+    >
+      {isFavorite ? <IconStar size={18} /> : <IconStarOutline size={18} />}
+    </button>
+    <button
+      type="button"
+      className="btn btn-tonal"
+      style={{ minHeight: 36, padding: '6px 12px', fontSize: '0.82rem' }}
+      onClick={onLog}
+    >
+      {t('btn_add_to_diary')}
+    </button>
+  </div>
+);
+
+const CustomFoodDialog: React.FC<{
+  title: string;
+  initialFood: CustomFood | null;
+  t: Translator;
+  onDismiss: () => void;
+  onSave: (name: string, kcal: number, protein: number, fat: number, carbs: number) => void;
+}> = ({ title, initialFood, t, onDismiss, onSave }) => {
+  const [name, setName] = useState(initialFood?.name ?? '');
+  const [kcalText, setKcalText] = useState(
+    initialFood ? formatNumber(initialFood.kcalPer100g) : '',
+  );
+  const [proteinText, setProteinText] = useState(
+    initialFood ? formatNumber(initialFood.proteinPer100g) : '0',
+  );
+  const [fatText, setFatText] = useState(initialFood ? formatNumber(initialFood.fatPer100g) : '0');
+  const [carbsText, setCarbsText] = useState(
+    initialFood ? formatNumber(initialFood.carbsPer100g) : '0',
+  );
+  const [errorText, setErrorText] = useState<string | null>(null);
+
+  const handleSave = () => {
+    const trimmedName = name.trim();
+    const k = parseNonNegativeDouble(kcalText);
+    const p = proteinText.trim() === '' ? 0 : parseNonNegativeDouble(proteinText);
+    const f = fatText.trim() === '' ? 0 : parseNonNegativeDouble(fatText);
+    const c = carbsText.trim() === '' ? 0 : parseNonNegativeDouble(carbsText);
+    if (!trimmedName || k === null || p === null || f === null || c === null) {
+      setErrorText(t('error_invalid_numbers'));
+      return;
+    }
+    onSave(trimmedName, k, p, f, c);
+  };
+
+  return (
+    <Modal
+      title={title}
+      onDismiss={onDismiss}
+      actions={
+        <>
+          <button type="button" className="btn btn-text" onClick={onDismiss}>
+            {t('btn_cancel')}
+          </button>
+          <button type="button" className="btn btn-text" onClick={handleSave}>
+            {t('btn_save')}
+          </button>
+        </>
+      }
+    >
+      <label className="field">
+        <span className="field-label">{t('label_food_name_required')}</span>
+        <div className="field-input-wrap">
+          <input
+            type="text"
+            className="field-input"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setErrorText(null);
+            }}
+            autoFocus
+          />
+        </div>
+      </label>
+      <label className="field">
+        <span className="field-label">{t('label_kcal_100g_required')}</span>
+        <div className="field-input-wrap">
+          <input
+            type="text"
+            inputMode="decimal"
+            className="field-input"
+            value={kcalText}
+            onChange={(e) => {
+              setKcalText(e.target.value);
+              setErrorText(null);
+            }}
+          />
+        </div>
+      </label>
+      <label className="field">
+        <span className="field-label">{t('label_protein_100g')}</span>
+        <div className="field-input-wrap">
+          <input
+            type="text"
+            inputMode="decimal"
+            className="field-input"
+            value={proteinText}
+            onChange={(e) => {
+              setProteinText(e.target.value);
+              setErrorText(null);
+            }}
+          />
+        </div>
+      </label>
+      <label className="field">
+        <span className="field-label">{t('label_fat_100g')}</span>
+        <div className="field-input-wrap">
+          <input
+            type="text"
+            inputMode="decimal"
+            className="field-input"
+            value={fatText}
+            onChange={(e) => {
+              setFatText(e.target.value);
+              setErrorText(null);
+            }}
+          />
+        </div>
+      </label>
+      <label className="field">
+        <span className="field-label">{t('label_carbs_100g')}</span>
+        <div className="field-input-wrap">
+          <input
+            type="text"
+            inputMode="decimal"
+            className="field-input"
+            value={carbsText}
+            onChange={(e) => {
+              setCarbsText(e.target.value);
+              setErrorText(null);
+            }}
+          />
+        </div>
+      </label>
+      {errorText && <div className="field-error">{errorText}</div>}
+    </Modal>
+  );
+};
+
+const LogCandidateGramsDialog: React.FC<{
+  candidate: FoodCandidate;
+  t: Translator;
+  onDismiss: () => void;
+  onConfirm: (grams: number) => void;
+}> = ({ candidate, t, onDismiss, onConfirm }) => {
+  const [gramsText, setGramsText] = useState(
+    formatNumber(candidate.lastGrams > 0 ? candidate.lastGrams : 100),
+  );
+  const [errorText, setErrorText] = useState<string | null>(null);
+
+  const parsedGrams = parsePositiveDouble(gramsText) ?? 0;
+  const preview = calculateMacros(
+    parsedGrams,
+    candidate.kcalPer100g,
+    candidate.proteinPer100g,
+    candidate.fatPer100g,
+    candidate.carbsPer100g,
+  );
+
+  const handleConfirm = () => {
+    const g = parsePositiveDouble(gramsText);
+    if (g === null) {
+      setErrorText(t('error_invalid_numbers'));
+    } else {
+      onConfirm(g);
+    }
+  };
+
+  return (
+    <Modal
+      title={t('dialog_log_custom_food_title', candidate.name)}
+      onDismiss={onDismiss}
+      actions={
+        <>
+          <button type="button" className="btn btn-text" onClick={onDismiss}>
+            {t('btn_cancel')}
+          </button>
+          <button type="button" className="btn btn-text" onClick={handleConfirm}>
+            {t('btn_add')}
+          </button>
+        </>
+      }
+    >
+      <div className="chip-wrap" style={{ gap: 6 }}>
+        <span className="tag tag-secondary">{t(foodSourceLabelKey(candidate.sourceType))}</span>
+        {candidate.fromCache && <span className="tag tag-secondary">{t('source_cache')}</span>}
+      </div>
+
+      <label className="field">
+        <span className="field-label">{t('label_grams_required')}</span>
+        <div className="field-input-wrap">
+          <input
+            type="text"
+            inputMode="decimal"
+            className="field-input"
+            value={gramsText}
+            onChange={(e) => {
+              setGramsText(e.target.value);
+              setErrorText(null);
+            }}
+            autoFocus
+          />
+        </div>
+      </label>
+
+      <div className="banner-info">
+        <div className="text-xs" style={{ fontWeight: 600 }}>
+          {t('preview_calculated_title', formatNumber(parsedGrams))}
+        </div>
+        <div style={{ fontWeight: 700, marginTop: 2 }}>
+          {formatNumber(preview.kcal, 0)} {t('unit_kcal')} • {t('macro_protein_short')}{' '}
+          {formatNumber(preview.protein)} • {t('macro_fat_short')} {formatNumber(preview.fat)} •{' '}
+          {t('macro_carbs_short')} {formatNumber(preview.carbs)}
+        </div>
+      </div>
+
+      {errorText && <div className="field-error">{errorText}</div>}
+    </Modal>
+  );
+};

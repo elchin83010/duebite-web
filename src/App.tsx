@@ -1,14 +1,55 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { IconDiary, IconFoods, IconSettings } from './components/Icons';
 import { Snackbar, type SnackbarMessage } from './components/Snackbar';
+import { AppDatabase } from './data/database';
+import { FoodRepository } from './data/foodRepository';
+import { SettingsStorage, type AppSettings } from './data/settingsStorage';
+import { formatNumber, todayDateKey } from './domain/nutritionCalculator';
+import {
+  FoodSource,
+  defaultMealTypeForNow,
+  type CachedFood,
+  type CustomFood,
+  type DiaryEntry,
+  type FoodCandidate,
+  type FoodHistory,
+  type MealTypeValue,
+} from './domain/types';
 import { createTranslator, getSavedLanguage, saveLanguage } from './i18n/locale';
 import type { SupportedLanguage } from './i18n/strings';
+import { FoodSearchService } from './network/foodSearchService';
+import { DiaryScreen } from './ui/diary/DiaryScreen';
+import { FoodsScreen } from './ui/foods/FoodsScreen';
 
 type TabKey = 'diary' | 'foods' | 'settings';
 
-export const App: React.FC = () => {
+export interface AppProps {
+  database?: AppDatabase;
+  foodSearchService?: FoodSearchService;
+}
+
+export const App: React.FC<AppProps> = ({ database, foodSearchService }) => {
+  const db = useMemo(() => database ?? new AppDatabase(), [database]);
+  const searchService = useMemo(
+    () => foodSearchService ?? new FoodSearchService(),
+    [foodSearchService],
+  );
+  const foodRepository = useMemo(
+    () => new FoodRepository(db, searchService),
+    [db, searchService],
+  );
+
   const [selectedTab, setSelectedTab] = useState<TabKey>('diary');
+  const [selectedDateKey, setSelectedDateKey] = useState<string>(() => todayDateKey());
   const [language, setLanguage] = useState<SupportedLanguage>(() => getSavedLanguage());
+  const [settings, setSettings] = useState<AppSettings>(() => SettingsStorage.loadAll());
+
+  const [entries, setEntries] = useState<DiaryEntry[]>([]);
+  const [customFoods, setCustomFoods] = useState<CustomFood[]>([]);
+  const [cachedFoods, setCachedFoods] = useState<CachedFood[]>([]);
+  const [recentFoods, setRecentFoods] = useState<FoodHistory[]>([]);
+  const [favoriteFoods, setFavoriteFoods] = useState<FoodHistory[]>([]);
+
   const [snackbar, setSnackbar] = useState<SnackbarMessage | null>(null);
   const snackbarTimerRef = useRef<number | null>(null);
 
@@ -18,8 +59,45 @@ export const App: React.FC = () => {
 
   const t = useMemo(() => createTranslator(language), [language]);
 
+  const favoriteKeys = useMemo(
+    () => new Set(favoriteFoods.map((f) => f.historyKey)),
+    [favoriteFoods],
+  );
+
+  const refreshDiary = useCallback(
+    async (dateKey: string) => {
+      const rows = await db.getDiaryEntriesForDate(dateKey);
+      setEntries(rows);
+    },
+    [db],
+  );
+
+  const refreshLibraries = useCallback(async () => {
+    const [customs, cached, recents, favs] = await Promise.all([
+      db.getAllCustomFoods(),
+      db.getRecentCachedFoods(50),
+      db.getRecentFoodHistory(40),
+      db.getFavoriteFoodHistory(),
+    ]);
+    setCustomFoods(customs);
+    setCachedFoods(cached);
+    setRecentFoods(recents);
+    setFavoriteFoods(favs);
+  }, [db]);
+
+  useEffect(() => {
+    void refreshDiary(selectedDateKey);
+  }, [refreshDiary, selectedDateKey]);
+
+  useEffect(() => {
+    void refreshLibraries();
+  }, [refreshLibraries]);
+
   const showSnackbar = useCallback(
-    (message: string, options?: { actionLabel?: string; onAction?: () => void; durationMs?: number }) => {
+    (
+      message: string,
+      options?: { actionLabel?: string; onAction?: () => void; durationMs?: number },
+    ) => {
       if (snackbarTimerRef.current !== null) {
         window.clearTimeout(snackbarTimerRef.current);
       }
@@ -45,6 +123,131 @@ export const App: React.FC = () => {
     setSnackbar(null);
   }, []);
 
+  const handleInsertEntry = useCallback(
+    async (entry: DiaryEntry, cacheKey: string) => {
+      await db.insertDiaryEntry(entry);
+      await foodRepository.recordDiaryEntryUsed(entry, cacheKey);
+      await Promise.all([refreshDiary(selectedDateKey), refreshLibraries()]);
+    },
+    [db, foodRepository, refreshDiary, refreshLibraries, selectedDateKey],
+  );
+
+  const handleUpdateEntry = useCallback(
+    async (entry: DiaryEntry) => {
+      await db.updateDiaryEntry(entry);
+      await foodRepository.recordDiaryEntryUsed(entry);
+      await Promise.all([refreshDiary(selectedDateKey), refreshLibraries()]);
+    },
+    [db, foodRepository, refreshDiary, refreshLibraries, selectedDateKey],
+  );
+
+  const handleDeleteEntry = useCallback(
+    async (entry: DiaryEntry) => {
+      if (entry.id === undefined) return;
+      await db.deleteDiaryEntry(entry.id);
+      await refreshDiary(selectedDateKey);
+      showSnackbar(t('diary_deleted_snackbar', entry.foodName), {
+        actionLabel: t('btn_undo'),
+        durationMs: 6000,
+        onAction: () => {
+          void (async () => {
+            await db.insertDiaryEntry(entry);
+            await refreshDiary(selectedDateKey);
+          })();
+        },
+      });
+    },
+    [db, refreshDiary, selectedDateKey, showSnackbar, t],
+  );
+
+  const handleRepeatEntry = useCallback(
+    async (entry: DiaryEntry) => {
+      const copy: DiaryEntry = {
+        ...entry,
+        id: undefined,
+        dateKey: selectedDateKey,
+        createdAt: Date.now(),
+      };
+      await db.insertDiaryEntry(copy);
+      await foodRepository.recordDiaryEntryUsed(copy);
+      await Promise.all([refreshDiary(selectedDateKey), refreshLibraries()]);
+      showSnackbar(t('diary_repeated_snackbar', entry.foodName));
+    },
+    [db, foodRepository, refreshDiary, refreshLibraries, selectedDateKey, showSnackbar, t],
+  );
+
+  const handleToggleHistoryFavorite = useCallback(
+    async (history: FoodHistory) => {
+      await foodRepository.toggleHistoryFavorite(history);
+      await refreshLibraries();
+    },
+    [foodRepository, refreshLibraries],
+  );
+
+  const handleToggleCandidateFavorite = useCallback(
+    async (candidate: FoodCandidate) => {
+      await foodRepository.toggleCandidateFavorite(candidate, candidate.lastGrams);
+      await refreshLibraries();
+    },
+    [foodRepository, refreshLibraries],
+  );
+
+  const handleInsertCustomFood = useCallback(
+    async (food: CustomFood) => {
+      await db.insertCustomFood(food);
+      await refreshLibraries();
+    },
+    [db, refreshLibraries],
+  );
+
+  const handleUpdateCustomFood = useCallback(
+    async (food: CustomFood) => {
+      await db.updateCustomFood(food);
+      await refreshLibraries();
+    },
+    [db, refreshLibraries],
+  );
+
+  const handleDeleteCustomFood = useCallback(
+    async (food: CustomFood) => {
+      if (food.id === undefined) return;
+      await db.deleteCustomFood(food.id);
+      await refreshLibraries();
+    },
+    [db, refreshLibraries],
+  );
+
+  const handleLogCandidateToDiary = useCallback(
+    async (candidate: FoodCandidate, grams: number) => {
+      const dbName =
+        candidate.sourceType === FoodSource.USDA ||
+        candidate.sourceType === FoodSource.OPEN_FOOD_FACTS
+          ? candidate.name
+          : '';
+      const entry: DiaryEntry = {
+        dateKey: selectedDateKey,
+        foodName: candidate.name,
+        grams,
+        kcalPer100g: candidate.kcalPer100g,
+        proteinPer100g: candidate.proteinPer100g,
+        fatPer100g: candidate.fatPer100g,
+        carbsPer100g: candidate.carbsPer100g,
+        sourceType: candidate.sourceType,
+        isApprox: false,
+        createdAt: Date.now(),
+        mealType: defaultMealTypeForNow(),
+        dbProductName: dbName,
+        barcode: candidate.barcode,
+      };
+      await foodRepository.markCandidateUsed(candidate, grams);
+      await db.insertDiaryEntry(entry);
+      await foodRepository.recordDiaryEntryUsed(entry, candidate.cacheKey);
+      await Promise.all([refreshDiary(selectedDateKey), refreshLibraries()]);
+      showSnackbar(t('diary_added_snackbar', candidate.name, formatNumber(grams)));
+    },
+    [db, foodRepository, refreshDiary, refreshLibraries, selectedDateKey, showSnackbar, t],
+  );
+
   const handleLanguageChange = useCallback(
     (next: SupportedLanguage) => {
       setLanguage(next);
@@ -52,6 +255,20 @@ export const App: React.FC = () => {
       showSnackbar(createTranslator(next)('snackbar_settings_saved'));
     },
     [showSnackbar],
+  );
+
+  const handleOpenAiPlaceholder = useCallback(
+    (_mealType: MealTypeValue) => {
+      showSnackbar(t('ai_dialog_title'));
+    },
+    [showSnackbar, t],
+  );
+
+  const handleOpenBarcodePlaceholder = useCallback(
+    (_mealType: MealTypeValue) => {
+      showSnackbar(t('barcode_scanner_title'));
+    },
+    [showSnackbar, t],
   );
 
   return (
@@ -62,24 +279,49 @@ export const App: React.FC = () => {
 
       <main className="app-main">
         {selectedTab === 'diary' && (
-          <div className="card-subtle" style={{ padding: 24, textAlign: 'center' }}>
-            <div style={{ fontWeight: 600 }}>{t('diary_empty_title')}</div>
-            <div className="muted text-sm" style={{ marginTop: 6 }}>
-              {t('diary_empty_desc')}
-            </div>
-          </div>
+          <DiaryScreen
+            selectedDateKey={selectedDateKey}
+            onDateChange={setSelectedDateKey}
+            entries={entries}
+            customFoods={customFoods}
+            recentFoods={recentFoods}
+            favoriteFoods={favoriteFoods}
+            dailyKcalGoal={settings.dailyKcalGoal}
+            foodRepository={foodRepository}
+            usdaApiKey={settings.usdaApiKey}
+            language={language}
+            t={t}
+            onInsertEntry={(entry, cacheKey) => void handleInsertEntry(entry, cacheKey)}
+            onUpdateEntry={(entry) => void handleUpdateEntry(entry)}
+            onDeleteEntry={(entry) => void handleDeleteEntry(entry)}
+            onRepeatEntry={(entry) => void handleRepeatEntry(entry)}
+            onToggleHistoryFavorite={(history) => void handleToggleHistoryFavorite(history)}
+            onOpenAiAnalyze={handleOpenAiPlaceholder}
+            onOpenBarcodeScan={handleOpenBarcodePlaceholder}
+          />
         )}
+
         {selectedTab === 'foods' && (
-          <div className="card-subtle" style={{ padding: 24, textAlign: 'center' }}>
-            <div style={{ fontWeight: 600 }}>{t('foods_my_title')}</div>
-            <div className="muted text-sm" style={{ marginTop: 6 }}>
-              {t('foods_empty')}
-            </div>
-          </div>
+          <FoodsScreen
+            customFoods={customFoods}
+            cachedFoods={cachedFoods}
+            foodRepository={foodRepository}
+            usdaApiKey={settings.usdaApiKey}
+            favoriteKeys={favoriteKeys}
+            t={t}
+            onToggleFavorite={(candidate) => void handleToggleCandidateFavorite(candidate)}
+            onInsertCustomFood={(food) => void handleInsertCustomFood(food)}
+            onUpdateCustomFood={(food) => void handleUpdateCustomFood(food)}
+            onDeleteCustomFood={(food) => void handleDeleteCustomFood(food)}
+            onLogCandidateToDiary={(candidate, grams) =>
+              void handleLogCandidateToDiary(candidate, grams)
+            }
+          />
         )}
+
         {selectedTab === 'settings' && (
-          <div className="card" style={{ padding: 16 }}>
-            <div style={{ fontWeight: 600, marginBottom: 8 }}>{t('settings_language_title')}</div>
+          <div className="card stack" style={{ padding: 16 }}>
+            <div style={{ fontWeight: 600 }}>{t('settings_language_title')}</div>
             <div className="chip-row">
               {(['en', 'ru', 'tr'] as const).map((lang) => (
                 <button
@@ -92,6 +334,17 @@ export const App: React.FC = () => {
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              className="btn btn-outlined"
+              onClick={() => {
+                const updated = SettingsStorage.saveAll(settings);
+                setSettings(updated);
+                showSnackbar(t('snackbar_settings_saved'));
+              }}
+            >
+              {t('btn_save_settings')}
+            </button>
           </div>
         )}
       </main>
