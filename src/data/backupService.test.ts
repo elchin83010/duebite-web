@@ -46,7 +46,11 @@ describe('backupService (export & import)', () => {
       barcode: '',
     });
 
-    const backup = await createBackup(db, { dailyKcalGoal: 2200, language: 'ru' });
+    const backup = await createBackup(db, {
+      dailyKcalGoal: 2200,
+      dailyProteinGoalG: 140,
+      language: 'ru',
+    });
     const raw = JSON.stringify(backup);
     expect(raw).not.toContain('geminiApiKey');
     expect(raw).not.toContain('usdaApiKey');
@@ -54,7 +58,11 @@ describe('backupService (export & import)', () => {
     const parsed = parseBackupJson(raw);
     expect(parsed.diaryEntries).toHaveLength(1);
     expect(parsed.customFoods).toHaveLength(1);
-    expect(parsed.settings).toEqual({ dailyKcalGoal: 2200, language: 'ru' });
+    expect(parsed.settings).toEqual({
+      dailyKcalGoal: 2200,
+      dailyProteinGoalG: 140,
+      language: 'ru',
+    });
 
     // Merge importing same backup should deduplicate diary and custom food
     await importBackup(db, parsed, 'merge');
@@ -83,6 +91,23 @@ describe('backupService (export & import)', () => {
     const afterReplace = await db.getAllDiaryEntries();
     expect(afterReplace).toHaveLength(1);
     expect(afterReplace[0].foodName).toBe('Apple');
+    expect(await db.getDailyProteinGoal()).toBe(140);
+  });
+
+  it('imports legacy v1 backups without dailyProteinGoalG cleanly', () => {
+    const legacy = JSON.stringify({
+      format: 'duebite-backup',
+      version: 1,
+      exportedAt: '2026-11-30T00:00:00.000Z',
+      settings: { dailyKcalGoal: 1900, language: 'en' },
+      diaryEntries: [],
+      customFoods: [],
+      cachedFoods: [],
+      foodHistory: [],
+    });
+    const parsed = parseBackupJson(legacy);
+    expect(parsed.settings.dailyProteinGoalG).toBeNull();
+    expect(parsed.settings.dailyKcalGoal).toBe(1900);
   });
 
   it('rejects malformed or foreign JSON backups', () => {

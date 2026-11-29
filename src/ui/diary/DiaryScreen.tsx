@@ -92,6 +92,7 @@ export interface DiaryScreenProps {
   recentFoods: FoodHistory[];
   favoriteFoods: FoodHistory[];
   dailyKcalGoal: number;
+  dailyProteinGoalG: number | null;
   foodRepository: FoodRepository;
   usdaApiKey: string;
   language: SupportedLanguage;
@@ -113,6 +114,7 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
   recentFoods,
   favoriteFoods,
   dailyKcalGoal,
+  dailyProteinGoalG,
   foodRepository,
   usdaApiKey,
   language,
@@ -180,6 +182,11 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
 
   const progressPct =
     dailyKcalGoal > 0 ? Math.min(100, Math.max(0, (totals.kcal / dailyKcalGoal) * 100)) : 0;
+  const hasProteinGoal = dailyProteinGoalG !== null && dailyProteinGoalG > 0;
+  const proteinProgressPct = hasProteinGoal
+    ? Math.min(100, Math.max(0, (totals.protein / dailyProteinGoalG) * 100))
+    : 0;
+  const proteinDiff = hasProteinGoal ? dailyProteinGoalG - totals.protein : 0;
 
   return (
     <div className="stack">
@@ -242,6 +249,33 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
             </div>
             <div className="text-xs" style={{ opacity: 0.88 }}>
               {t('diary_goal_progress', formatNumber(totals.kcal, 0), String(dailyKcalGoal))}
+            </div>
+          </div>
+        )}
+
+        {hasProteinGoal && (
+          <div className="stack-sm" style={{ gap: 4 }} data-testid="diary-protein-goal">
+            <div className="row-between text-xs" style={{ opacity: 0.92, fontWeight: 600 }}>
+              <span>
+                {t(
+                  'diary_protein_progress',
+                  formatNumber(totals.protein),
+                  formatNumber(dailyProteinGoalG),
+                )}
+              </span>
+              <span>
+                {proteinDiff > 0.05
+                  ? t('diary_protein_remaining', formatNumber(proteinDiff))
+                  : Math.abs(proteinDiff) < 0.05
+                    ? t('diary_protein_goal_met')
+                    : t('diary_protein_goal_exceeded', formatNumber(Math.abs(proteinDiff)))}
+              </span>
+            </div>
+            <div className="progress-track">
+              <div
+                className="progress-fill-secondary"
+                style={{ width: `${proteinProgressPct}%` }}
+              />
             </div>
           </div>
         )}

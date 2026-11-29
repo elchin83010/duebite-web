@@ -71,6 +71,7 @@ export const App: React.FC<AppProps> = ({
   const [selectedDateKey, setSelectedDateKey] = useState<string>(() => todayDateKey());
   const [language, setLanguage] = useState<SupportedLanguage>(() => getSavedLanguage());
   const [settings, setSettings] = useState<AppSettings>(() => SettingsStorage.loadAll());
+  const [dailyProteinGoalG, setDailyProteinGoalG] = useState<number | null>(null);
 
   const [entries, setEntries] = useState<DiaryEntry[]>([]);
   const [customFoods, setCustomFoods] = useState<CustomFood[]>([]);
@@ -125,16 +126,18 @@ export const App: React.FC<AppProps> = ({
   );
 
   const refreshLibraries = useCallback(async () => {
-    const [customs, cached, recents, favs] = await Promise.all([
+    const [customs, cached, recents, favs, proteinGoal] = await Promise.all([
       db.getAllCustomFoods(),
       db.getRecentCachedFoods(50),
       db.getRecentFoodHistory(40),
       db.getFavoriteFoodHistory(),
+      db.getDailyProteinGoal(),
     ]);
     setCustomFoods(customs);
     setCachedFoods(cached);
     setRecentFoods(recents);
     setFavoriteFoods(favs);
+    setDailyProteinGoalG(proteinGoal);
   }, [db]);
 
   useEffect(() => {
@@ -306,8 +309,9 @@ export const App: React.FC<AppProps> = ({
   }, []);
 
   const handleSaveSettings = useCallback(
-    (params: {
+    async (params: {
       dailyGoal: number;
+      dailyProteinGoalG: number | null;
       geminiKey: string;
       geminiModel: string;
       usdaKey: string;
@@ -318,15 +322,18 @@ export const App: React.FC<AppProps> = ({
         geminiModel: params.geminiModel,
         usdaApiKey: params.usdaKey,
       });
+      await db.setDailyProteinGoal(params.dailyProteinGoalG);
       setSettings(saved);
+      setDailyProteinGoalG(params.dailyProteinGoalG);
       showSnackbar(t('snackbar_settings_saved'));
     },
-    [showSnackbar, t],
+    [db, showSnackbar, t],
   );
 
   const handleExportBackup = useCallback(async () => {
     const backup = await createBackup(db, {
       dailyKcalGoal: settings.dailyKcalGoal,
+      dailyProteinGoalG,
       language,
     });
     const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
@@ -440,6 +447,7 @@ export const App: React.FC<AppProps> = ({
             recentFoods={recentFoods}
             favoriteFoods={favoriteFoods}
             dailyKcalGoal={settings.dailyKcalGoal}
+            dailyProteinGoalG={dailyProteinGoalG}
             foodRepository={foodRepository}
             usdaApiKey={settings.usdaApiKey}
             language={language}
@@ -476,6 +484,7 @@ export const App: React.FC<AppProps> = ({
           <SettingsScreen
             currentLanguage={language}
             initialDailyGoal={settings.dailyKcalGoal}
+            initialDailyProteinGoal={dailyProteinGoalG}
             initialGeminiKey={settings.geminiApiKey}
             initialGeminiModel={settings.geminiModel}
             initialUsdaKey={settings.usdaApiKey}
@@ -484,7 +493,7 @@ export const App: React.FC<AppProps> = ({
             onTestGeminiConnection={(apiKey, model, signal) =>
               geminiClient.testConnection({ apiKey, modelName: model, signal })
             }
-            onSaveSettings={handleSaveSettings}
+            onSaveSettings={(params) => void handleSaveSettings(params)}
             onExportBackup={handleExportBackup}
             onImportBackup={handleImportBackup}
           />

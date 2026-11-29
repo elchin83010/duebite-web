@@ -6,6 +6,7 @@ import {
   DEFAULT_GEMINI_MODEL,
   normalizeGeminiModelName,
 } from '../../data/settingsStorage';
+import { parsePositiveDouble, formatNumber } from '../../domain/nutritionCalculator';
 import type { Translator } from '../../i18n/locale';
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from '../../i18n/strings';
 import type { GeminiConnectionTestResult, GeminiErrorReason } from '../../network/geminiFoodClient';
@@ -13,6 +14,7 @@ import type { GeminiConnectionTestResult, GeminiErrorReason } from '../../networ
 export interface SettingsScreenProps {
   currentLanguage: SupportedLanguage;
   initialDailyGoal: number;
+  initialDailyProteinGoal: number | null;
   initialGeminiKey: string;
   initialGeminiModel: string;
   initialUsdaKey: string;
@@ -25,6 +27,7 @@ export interface SettingsScreenProps {
   ) => Promise<GeminiConnectionTestResult>;
   onSaveSettings: (params: {
     dailyGoal: number;
+    dailyProteinGoalG: number | null;
     geminiKey: string;
     geminiModel: string;
     usdaKey: string;
@@ -59,6 +62,7 @@ function mapReason(reason: GeminiErrorReason | null, t: Translator): string {
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   currentLanguage,
   initialDailyGoal,
+  initialDailyProteinGoal,
   initialGeminiKey,
   initialGeminiModel,
   initialUsdaKey,
@@ -70,6 +74,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onImportBackup,
 }) => {
   const [goalText, setGoalText] = useState(String(initialDailyGoal));
+  const [proteinGoalText, setProteinGoalText] = useState(
+    initialDailyProteinGoal !== null ? formatNumber(initialDailyProteinGoal) : '',
+  );
+  const [proteinGoalError, setProteinGoalError] = useState<string | null>(null);
   const [geminiKey, setGeminiKey] = useState(initialGeminiKey);
   const [geminiModel, setGeminiModel] = useState(initialGeminiModel);
   const [usdaKey, setUsdaKey] = useState(initialUsdaKey);
@@ -89,6 +97,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   useEffect(() => {
     setGoalText(String(initialDailyGoal));
   }, [initialDailyGoal]);
+
+  useEffect(() => {
+    setProteinGoalText(
+      initialDailyProteinGoal !== null ? formatNumber(initialDailyProteinGoal) : '',
+    );
+    setProteinGoalError(null);
+  }, [initialDailyProteinGoal]);
 
   useEffect(() => {
     return () => {
@@ -135,12 +150,25 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   };
 
   const handleSave = () => {
+    const trimmedProtein = proteinGoalText.trim();
+    let parsedProteinGoal: number | null = null;
+    if (trimmedProtein !== '') {
+      const p = parsePositiveDouble(trimmedProtein);
+      if (p === null) {
+        setProteinGoalError(t('error_invalid_protein_goal'));
+        return;
+      }
+      parsedProteinGoal = p;
+    }
+    setProteinGoalError(null);
+
     const parsedGoal = Number.parseInt(goalText, 10);
     const goal = Number.isFinite(parsedGoal) && parsedGoal >= 0 ? parsedGoal : 0;
     const normalizedModel = normalizeGeminiModelName(geminiModel);
     setGeminiModel(normalizedModel);
     onSaveSettings({
       dailyGoal: goal,
+      dailyProteinGoalG: parsedProteinGoal,
       geminiKey: geminiKey.trim(),
       geminiModel: normalizedModel,
       usdaKey: usdaKey.trim(),
@@ -193,10 +221,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           {t('settings_goal_title')}
         </h2>
         <div className="muted text-xs">{t('settings_goal_desc')}</div>
-        <label className="field">
-          <span className="field-label">{t('label_daily_kcal_goal')}</span>
+        <div className="field">
+          <label htmlFor="settings-kcal-goal" className="field-label">
+            {t('label_daily_kcal_goal')}
+          </label>
           <div className="field-input-wrap">
             <input
+              id="settings-kcal-goal"
               type="text"
               inputMode="numeric"
               className="field-input"
@@ -204,7 +235,28 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               onChange={(e) => setGoalText(e.target.value.replace(/\D+/g, ''))}
             />
           </div>
-        </label>
+        </div>
+        <div className="field" style={{ marginTop: 6 }}>
+          <label htmlFor="settings-protein-goal" className="field-label">
+            {t('label_daily_protein_goal')}
+          </label>
+          <div className="field-input-wrap">
+            <input
+              id="settings-protein-goal"
+              type="text"
+              inputMode="decimal"
+              className="field-input"
+              value={proteinGoalText}
+              placeholder={t('placeholder_daily_protein_goal')}
+              onChange={(e) => {
+                setProteinGoalText(e.target.value);
+                setProteinGoalError(null);
+              }}
+            />
+          </div>
+          <span className="field-support">{t('support_daily_protein_goal')}</span>
+          {proteinGoalError && <span className="field-error">{proteinGoalError}</span>}
+        </div>
       </section>
 
       {/* API Keys Card */}

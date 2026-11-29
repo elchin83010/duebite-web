@@ -90,4 +90,29 @@ describe('Diary and Foods screens', () => {
       expect(screen.getByText('300 kcal')).toBeInTheDocument();
     });
   });
+
+  it('shows daily protein goal progress, remaining, and handles exceeding goal without error', async () => {
+    await db.setDailyProteinGoal(50);
+    render(<App database={db} foodSearchService={new FoodSearchService()} />);
+
+    const proteinGoalBox = await screen.findByTestId('diary-protein-goal');
+    expect(proteinGoalBox).toHaveTextContent('Protein: 0 / 50 g');
+    expect(proteinGoalBox).toHaveTextContent('Remaining: 50 g');
+
+    // Add 200g food with 30g protein/100g -> 60g protein (+10g over goal)
+    fireEvent.click(screen.getByLabelText('Add to diary'));
+    fireEvent.click(screen.getByText('Enter manually'));
+    fireEvent.change(screen.getByLabelText('Product name *'), { target: { value: 'Chicken' } });
+    fireEvent.change(screen.getByLabelText('Weight (g) *'), { target: { value: '200' } });
+    fireEvent.change(screen.getByLabelText('Calories (kcal / 100 g) *'), {
+      target: { value: '165' },
+    });
+    fireEvent.change(screen.getByLabelText('P'), { target: { value: '30' } });
+    fireEvent.click(screen.getByText('Save'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('diary-protein-goal')).toHaveTextContent('Protein: 60 / 50 g');
+      expect(screen.getByTestId('diary-protein-goal')).toHaveTextContent('Goal met (+10 g)');
+    });
+  });
 });

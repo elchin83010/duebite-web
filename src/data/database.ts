@@ -1,5 +1,13 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { CachedFood, CustomFood, DiaryEntry, FoodHistory } from '../domain/types';
+import type {
+  AppSettingRecord,
+  BodyWeightEntry,
+  CachedFood,
+  CustomDish,
+  CustomFood,
+  DiaryEntry,
+  FoodHistory,
+} from '../domain/types';
 
 export interface DueBiteDBSchema extends DBSchema {
   diary_entries: {
@@ -34,10 +42,22 @@ export interface DueBiteDBSchema extends DBSchema {
       by_barcode: string;
     };
   };
+  app_settings: {
+    key: string;
+    value: AppSettingRecord;
+  };
+  custom_dishes: {
+    key: number;
+    value: CustomDish;
+  };
+  body_weights: {
+    key: string;
+    value: BodyWeightEntry;
+  };
 }
 
 export const DB_NAME = 'duebite_database';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 export class AppDatabase {
   private dbPromise: Promise<IDBPDatabase<DueBiteDBSchema>>;
@@ -81,6 +101,18 @@ export class AppDatabase {
           historyStore.createIndex('by_lastUsedAt', 'lastUsedAt');
           historyStore.createIndex('by_isFavorite', 'isFavorite');
           historyStore.createIndex('by_barcode', 'barcode');
+        }
+        if (!db.objectStoreNames.contains('app_settings')) {
+          db.createObjectStore('app_settings', { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains('custom_dishes')) {
+          db.createObjectStore('custom_dishes', {
+            keyPath: 'id',
+            autoIncrement: true,
+          });
+        }
+        if (!db.objectStoreNames.contains('body_weights')) {
+          db.createObjectStore('body_weights', { keyPath: 'dateKey' });
         }
       },
     });
@@ -320,11 +352,91 @@ export class AppDatabase {
     await db.put('food_history', { ...existing, isFavorite });
   }
 
+  // --- App Settings (IndexedDB) ---
+  async getDailyProteinGoal(): Promise<number | null> {
+    const db = await this.dbPromise;
+    const record = await db.get('app_settings', 'dailyProteinGoalG');
+    if (!record || record.value === null || record.value === undefined) return null;
+    const n = Number(record.value);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+
+  async setDailyProteinGoal(goalG: number | null): Promise<void> {
+    const db = await this.dbPromise;
+    if (goalG === null || !Number.isFinite(goalG) || goalG <= 0) {
+      await db.delete('app_settings', 'dailyProteinGoalG');
+    } else {
+      await db.put('app_settings', { key: 'dailyProteinGoalG', value: goalG });
+    }
+  }
+
+  // --- CustomDish DAO ---
+  async getAllCustomDishes(): Promise<CustomDish[]> {
+    const db = await this.dbPromise;
+    const rows = await db.getAll('custom_dishes');
+    return rows.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  }
+
+  async insertCustomDish(dish: CustomDish): Promise<number> {
+    const db = await this.dbPromise;
+    const copy = { ...dish };
+    if (copy.id === undefined || copy.id === 0) {
+      delete copy.id;
+    }
+    return db.put('custom_dishes', copy);
+  }
+
+  async updateCustomDish(dish: CustomDish): Promise<void> {
+    const db = await this.dbPromise;
+    await db.put('custom_dishes', dish);
+  }
+
+  async deleteCustomDish(id: number): Promise<void> {
+    const db = await this.dbPromise;
+    await db.delete('custom_dishes', id);
+  }
+
+  // --- BodyWeight DAO ---
+  async getAllBodyWeights(): Promise<BodyWeightEntry[]> {
+    const db = await this.dbPromise;
+    const rows = await db.getAll('body_weights');
+    return rows.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  }
+
+  async upsertBodyWeight(entry: BodyWeightEntry): Promise<void> {
+    const db = await this.dbPromise;
+    await db.put('body_weights', entry);
+  }
+
+  async deleteBodyWeight(dateKey: string): Promise<void> {
+    const db = await this.dbPromise;
+    await db.delete('body_weights', dateKey);
+  }
+
+  // --- Diary date range helper (for 7-day chart) ---
+  async getDiaryEntriesForDates(dateKeys: readonly string[]): Promise<Record<string, DiaryEntry[]>> {
+    const db = await this.dbPromise;
+    const out: Record<string, DiaryEntry[]> = {};
+    for (const dateKey of dateKeys) {
+      const rows = await db.getAllFromIndex('diary_entries', 'by_dateKey', dateKey);
+      out[dateKey] = rows.sort((a, b) => a.createdAt - b.createdAt || (a.id ?? 0) - (b.id ?? 0));
+    }
+    return out;
+  }
+
   // --- Bulk clear for import replace ---
   async clearAllStores(): Promise<void> {
     const db = await this.dbPromise;
     const tx = db.transaction(
-      ['diary_entries', 'custom_foods', 'cached_foods', 'food_history'],
+      [
+        'diary_entries',
+        'custom_foods',
+        'cached_foods',
+        'food_history',
+        'app_settings',
+        'custom_dishes',
+        'body_weights',
+      ],
       'readwrite',
     );
     await Promise.all([
@@ -332,6 +444,9 @@ export class AppDatabase {
       tx.objectStore('custom_foods').clear(),
       tx.objectStore('cached_foods').clear(),
       tx.objectStore('food_history').clear(),
+      tx.objectStore('app_settings').clear(),
+      tx.objectStore('custom_dishes').clear(),
+      tx.objectStore('body_weights').clear(),
     ]);
     await tx.done;
   }

@@ -11,6 +11,7 @@ describe('SettingsScreen', () => {
       <SettingsScreen
         currentLanguage="en"
         initialDailyGoal={2000}
+        initialDailyProteinGoal={null}
         initialGeminiKey="secret-test-key"
         initialGeminiModel="gemini-3.5-flash-lite"
         initialUsdaKey="usda-test-key"
@@ -57,9 +58,59 @@ describe('SettingsScreen', () => {
     expect(savedCalls).toHaveLength(1);
     expect(savedCalls[0]).toMatchObject({
       dailyGoal: 2000,
+      dailyProteinGoalG: null,
       geminiKey: 'secret-test-key',
       geminiModel: 'gemini-3.8-flash',
       usdaKey: 'usda-test-key',
     });
+  });
+
+  it('validates daily protein goal input and accepts empty or positive numbers', () => {
+    const savedCalls: unknown[] = [];
+    render(
+      <SettingsScreen
+        currentLanguage="en"
+        initialDailyGoal={2000}
+        initialDailyProteinGoal={120}
+        initialGeminiKey=""
+        initialGeminiModel="gemini-3.5-flash-lite"
+        initialUsdaKey=""
+        t={createTranslator('en')}
+        onLanguageSelected={() => {}}
+        onTestGeminiConnection={async () => ({
+          success: true,
+          httpCode: 200,
+          reason: null,
+          elapsedMs: 10,
+          detail: 'HTTP 200',
+        })}
+        onSaveSettings={(payload) => savedCalls.push(payload)}
+        onExportBackup={async () => {}}
+        onImportBackup={async () => {}}
+      />,
+    );
+
+    const proteinInput = screen.getByLabelText('Daily protein goal (g)') as HTMLInputElement;
+    expect(proteinInput.value).toBe('120');
+
+    // Invalid input blocks save
+    fireEvent.change(proteinInput, { target: { value: '-5' } });
+    fireEvent.click(screen.getByText('Save settings'));
+    expect(
+      screen.getByText('Enter a positive number of grams or leave the field blank.'),
+    ).toBeInTheDocument();
+    expect(savedCalls).toHaveLength(0);
+
+    // Valid decimal saves
+    fireEvent.change(proteinInput, { target: { value: '135.5' } });
+    fireEvent.click(screen.getByText('Save settings'));
+    expect(savedCalls).toHaveLength(1);
+    expect(savedCalls[0]).toMatchObject({ dailyProteinGoalG: 135.5 });
+
+    // Clearing field saves null (no goal)
+    fireEvent.change(proteinInput, { target: { value: '' } });
+    fireEvent.click(screen.getByText('Save settings'));
+    expect(savedCalls).toHaveLength(2);
+    expect(savedCalls[1]).toMatchObject({ dailyProteinGoalG: null });
   });
 });

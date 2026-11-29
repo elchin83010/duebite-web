@@ -12,7 +12,7 @@ import type { AppDatabase } from './database';
 import { MAX_CACHE_ITEMS } from './foodRepository';
 
 export const BACKUP_FORMAT = 'duebite-backup';
-export const BACKUP_VERSION = 1;
+export const BACKUP_VERSION = 2;
 
 export interface DueBiteBackup {
   format: typeof BACKUP_FORMAT;
@@ -20,6 +20,7 @@ export interface DueBiteBackup {
   exportedAt: string;
   settings: {
     dailyKcalGoal: number;
+    dailyProteinGoalG: number | null;
     language: SupportedLanguage;
   };
   diaryEntries: Omit<DiaryEntry, 'id'>[];
@@ -46,14 +47,26 @@ function asString(v: unknown, fallback = ''): string {
 
 export async function createBackup(
   db: AppDatabase,
-  settings: { dailyKcalGoal: number; language: SupportedLanguage },
+  settings: {
+    dailyKcalGoal: number;
+    dailyProteinGoalG?: number | null;
+    language: SupportedLanguage;
+  },
 ): Promise<DueBiteBackup> {
-  const [diaryEntries, customFoods, cachedFoods, foodHistory] = await Promise.all([
+  const [diaryEntries, customFoods, cachedFoods, foodHistory, storedProteinGoal] = await Promise.all([
     db.getAllDiaryEntries(),
     db.getAllCustomFoods(),
     db.getAllCachedFoods(),
     db.getAllFoodHistory(),
+    db.getDailyProteinGoal(),
   ]);
+
+  const resolvedProteinGoal =
+    settings.dailyProteinGoalG !== undefined ? settings.dailyProteinGoalG : storedProteinGoal;
+  const safeProteinGoal =
+    resolvedProteinGoal !== null && Number.isFinite(resolvedProteinGoal) && resolvedProteinGoal > 0
+      ? resolvedProteinGoal
+      : null;
 
   // Note: API keys are intentionally excluded from backups for security.
   return {
@@ -62,6 +75,7 @@ export async function createBackup(
     exportedAt: new Date().toISOString(),
     settings: {
       dailyKcalGoal: Math.max(0, Math.round(settings.dailyKcalGoal)),
+      dailyProteinGoalG: safeProteinGoal,
       language: settings.language,
     },
     diaryEntries: diaryEntries.map(({ id: _id, ...rest }) => rest),
@@ -100,6 +114,15 @@ export function parseBackupJson(rawText: string): DueBiteBackup {
       : {};
   const lang = normalizeLanguage(asString(rawSettings.language)) ?? 'en';
   const goal = Math.round(asFiniteNumber(rawSettings.dailyKcalGoal, 2000));
+  const rawProtein = rawSettings.dailyProteinGoalG;
+  const proteinGoalNum =
+    rawProtein === null || rawProtein === undefined || rawProtein === ''
+      ? null
+      : Number(rawProtein);
+  const dailyProteinGoalG =
+    proteinGoalNum !== null && Number.isFinite(proteinGoalNum) && proteinGoalNum > 0
+      ? proteinGoalNum
+      : null;
 
   const diaryEntries: Omit<DiaryEntry, 'id'>[] = [];
   for (const item of obj.diaryEntries) {
@@ -196,7 +219,7 @@ export function parseBackupJson(rawText: string): DueBiteBackup {
     format: BACKUP_FORMAT,
     version: asFiniteNumber(obj.version, BACKUP_VERSION),
     exportedAt: asString(obj.exportedAt, new Date().toISOString()),
-    settings: { dailyKcalGoal: goal, language: lang },
+    settings: { dailyKcalGoal: goal, dailyProteinGoalG, language: lang },
     diaryEntries,
     customFoods,
     cachedFoods,
@@ -211,6 +234,7 @@ export async function importBackup(
 ): Promise<void> {
   if (mode === 'replace') {
     await db.clearAllStores();
+    await db.setDailyProteinGoal(backup.settings.dailyProteinGoalG);
     await db.insertDiaryEntries(backup.diaryEntries);
     for (const food of backup.customFoods) {
       await db.insertCustomFood(food);
@@ -221,6 +245,10 @@ export async function importBackup(
       await db.upsertFoodHistory(hist);
     }
     return;
+  }
+
+  if (backup.settings.dailyProteinGoalG !== null) {
+    await db.setDailyProteinGoal(backup.settings.dailyProteinGoalG);
   }
 
   // Merge mode: deduplicate diary entries and custom foods, upsert cache and history.

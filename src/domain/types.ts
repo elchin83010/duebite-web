@@ -143,6 +143,38 @@ export interface FoodHistory {
   lastUsedAt: number;
 }
 
+export interface DishIngredient {
+  name: string;
+  grams: number;
+  kcalPer100g: number;
+  proteinPer100g: number;
+  fatPer100g: number;
+  carbsPer100g: number;
+  sourceType: string;
+  cacheKey?: string;
+  barcode?: string;
+}
+
+export interface CustomDish {
+  id?: number;
+  name: string;
+  ingredients: DishIngredient[];
+  cookedWeightGrams: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BodyWeightEntry {
+  dateKey: string;
+  weightKg: number;
+  updatedAt: number;
+}
+
+export interface AppSettingRecord {
+  key: string;
+  value: unknown;
+}
+
 export interface FoodCandidate {
   cacheKey: string;
   name: string;
