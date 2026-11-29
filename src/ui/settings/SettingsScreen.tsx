@@ -495,6 +495,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               pendingImport.foodHistory.length,
             )}
           </div>
+          {(pendingImport.customDishes.length > 0 || pendingImport.bodyWeights.length > 0) && (
+            <div className="muted text-xs">
+              {t(
+                'import_extra_counts',
+                pendingImport.customDishes.length,
+                pendingImport.bodyWeights.length,
+              )}
+            </div>
+          )}
           <div className="stack-sm" style={{ marginTop: 6 }}>
             <button
               type="button"

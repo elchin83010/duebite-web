@@ -1,6 +1,7 @@
 import {
   FoodSource,
   normalizeMealType,
+  type BodyWeightEntry,
   type CachedFood,
   type CustomDish,
   type CustomFood,
@@ -30,6 +31,7 @@ export interface DueBiteBackup {
   customDishes: Omit<CustomDish, 'id'>[];
   cachedFoods: Omit<CachedFood, 'id'>[];
   foodHistory: FoodHistory[];
+  bodyWeights: BodyWeightEntry[];
 }
 
 export type ImportMode = 'merge' | 'replace';
@@ -56,15 +58,23 @@ export async function createBackup(
     language: SupportedLanguage;
   },
 ): Promise<DueBiteBackup> {
-  const [diaryEntries, customFoods, customDishes, cachedFoods, foodHistory, storedProteinGoal] =
-    await Promise.all([
-      db.getAllDiaryEntries(),
-      db.getAllCustomFoods(),
-      db.getAllCustomDishes(),
-      db.getAllCachedFoods(),
-      db.getAllFoodHistory(),
-      db.getDailyProteinGoal(),
-    ]);
+  const [
+    diaryEntries,
+    customFoods,
+    customDishes,
+    cachedFoods,
+    foodHistory,
+    bodyWeights,
+    storedProteinGoal,
+  ] = await Promise.all([
+    db.getAllDiaryEntries(),
+    db.getAllCustomFoods(),
+    db.getAllCustomDishes(),
+    db.getAllCachedFoods(),
+    db.getAllFoodHistory(),
+    db.getAllBodyWeights(),
+    db.getDailyProteinGoal(),
+  ]);
 
   const resolvedProteinGoal =
     settings.dailyProteinGoalG !== undefined ? settings.dailyProteinGoalG : storedProteinGoal;
@@ -88,6 +98,7 @@ export async function createBackup(
     customDishes: customDishes.map(({ id: _id, ...rest }) => rest),
     cachedFoods: cachedFoods.map(({ id: _id, ...rest }) => rest),
     foodHistory,
+    bodyWeights,
   };
 }
 
@@ -257,6 +268,24 @@ export function parseBackupJson(rawText: string): DueBiteBackup {
     }
   }
 
+  const bodyWeights: BodyWeightEntry[] = [];
+  if (Array.isArray(obj.bodyWeights)) {
+    for (const item of obj.bodyWeights) {
+      if (!item || typeof item !== 'object') continue;
+      const r = item as Record<string, unknown>;
+      const dateKey = asString(r.dateKey).trim();
+      const weightKg = Number(r.weightKg);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || !Number.isFinite(weightKg) || weightKg <= 0) {
+        continue;
+      }
+      bodyWeights.push({
+        dateKey,
+        weightKg,
+        updatedAt: asFiniteNumber(r.updatedAt, Date.now()),
+      });
+    }
+  }
+
   return {
     format: BACKUP_FORMAT,
     version: asFiniteNumber(obj.version, BACKUP_VERSION),
@@ -267,6 +296,7 @@ export function parseBackupJson(rawText: string): DueBiteBackup {
     customDishes,
     cachedFoods,
     foodHistory,
+    bodyWeights,
   };
 }
 
@@ -289,6 +319,9 @@ export async function importBackup(
     await db.trimCachedFoods(MAX_CACHE_ITEMS);
     for (const hist of backup.foodHistory) {
       await db.upsertFoodHistory(hist);
+    }
+    for (const bw of backup.bodyWeights) {
+      await db.upsertBodyWeight(bw);
     }
     return;
   }
@@ -357,6 +390,16 @@ export async function importBackup(
         ...(hist.lastUsedAt >= existing.lastUsedAt ? hist : existing),
         isFavorite: existing.isFavorite || hist.isFavorite,
       });
+    }
+  }
+
+  const existingWeights = new Map(
+    (await db.getAllBodyWeights()).map((w) => [w.dateKey, w]),
+  );
+  for (const bw of backup.bodyWeights) {
+    const existing = existingWeights.get(bw.dateKey);
+    if (!existing || bw.updatedAt >= existing.updatedAt) {
+      await db.upsertBodyWeight(bw);
     }
   }
 }

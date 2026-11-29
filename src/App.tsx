@@ -15,6 +15,7 @@ import { formatNumber, todayDateKey } from './domain/nutritionCalculator';
 import {
   FoodSource,
   defaultMealTypeForNow,
+  type BodyWeightEntry,
   type CachedFood,
   type CustomDish,
   type CustomFood,
@@ -32,6 +33,7 @@ import { BarcodeProductDialog, type BarcodeSavedPayload } from './ui/diary/Barco
 import { DiaryScreen } from './ui/diary/DiaryScreen';
 import { FoodsScreen } from './ui/foods/FoodsScreen';
 import { ProgressScreen } from './ui/progress/ProgressScreen';
+import { BodyWeightSection } from './ui/progress/BodyWeightSection';
 import { SettingsScreen } from './ui/settings/SettingsScreen';
 
 const BarcodeScannerModal = lazy(() =>
@@ -81,6 +83,7 @@ export const App: React.FC<AppProps> = ({
   const [cachedFoods, setCachedFoods] = useState<CachedFood[]>([]);
   const [recentFoods, setRecentFoods] = useState<FoodHistory[]>([]);
   const [favoriteFoods, setFavoriteFoods] = useState<FoodHistory[]>([]);
+  const [bodyWeights, setBodyWeights] = useState<BodyWeightEntry[]>([]);
 
   const [snackbar, setSnackbar] = useState<SnackbarMessage | null>(null);
   const snackbarTimerRef = useRef<number | null>(null);
@@ -129,12 +132,13 @@ export const App: React.FC<AppProps> = ({
   );
 
   const refreshLibraries = useCallback(async () => {
-    const [customs, dishes, cached, recents, favs, proteinGoal] = await Promise.all([
+    const [customs, dishes, cached, recents, favs, weights, proteinGoal] = await Promise.all([
       db.getAllCustomFoods(),
       db.getAllCustomDishes(),
       db.getRecentCachedFoods(50),
       db.getRecentFoodHistory(40),
       db.getFavoriteFoodHistory(),
+      db.getAllBodyWeights(),
       db.getDailyProteinGoal(),
     ]);
     setCustomFoods(customs);
@@ -142,6 +146,7 @@ export const App: React.FC<AppProps> = ({
     setCachedFoods(cached);
     setRecentFoods(recents);
     setFavoriteFoods(favs);
+    setBodyWeights(weights);
     setDailyProteinGoalG(proteinGoal);
   }, [db]);
 
@@ -395,6 +400,27 @@ export const App: React.FC<AppProps> = ({
     [db, refreshDiary, refreshLibraries, selectedDateKey, showSnackbar],
   );
 
+  const handleSaveBodyWeight = useCallback(
+    async (entry: BodyWeightEntry, previousDateKey?: string) => {
+      if (previousDateKey && previousDateKey !== entry.dateKey) {
+        await db.deleteBodyWeight(previousDateKey);
+      }
+      await db.upsertBodyWeight(entry);
+      await refreshLibraries();
+      showSnackbar(t('weight_saved_snackbar'));
+    },
+    [db, refreshLibraries, showSnackbar, t],
+  );
+
+  const handleDeleteBodyWeight = useCallback(
+    async (dateKey: string) => {
+      await db.deleteBodyWeight(dateKey);
+      await refreshLibraries();
+      showSnackbar(t('weight_deleted_snackbar'));
+    },
+    [db, refreshLibraries, showSnackbar, t],
+  );
+
   const handleLoadEntriesForDate = useCallback(
     (dateKey: string) => db.getDiaryEntriesForDate(dateKey),
     [db],
@@ -554,6 +580,16 @@ export const App: React.FC<AppProps> = ({
             language={language}
             t={t}
             loadEntriesForDates={handleLoadEntriesForDates}
+            extraSections={
+              <BodyWeightSection
+                entries={bodyWeights}
+                defaultDateKey={selectedDateKey}
+                language={language}
+                t={t}
+                onSaveWeight={(entry, prevDate) => void handleSaveBodyWeight(entry, prevDate)}
+                onDeleteWeight={(dateKey) => void handleDeleteBodyWeight(dateKey)}
+              />
+            }
           />
         )}
 

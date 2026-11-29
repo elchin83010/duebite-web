@@ -268,6 +268,19 @@ const en = {
   progress_goal_line: 'Goal: {0}',
   progress_prev_week: 'Previous 7 days',
   progress_next_week: 'Next 7 days',
+
+  // Body Weight
+  weight_section_title: 'Body weight',
+  weight_empty: 'No weight entries yet. Tap Add to record a measurement.',
+  weight_dialog_add_title: 'Add weight entry',
+  weight_dialog_edit_title: 'Edit weight entry',
+  weight_label_date: 'Date',
+  weight_label_kg: 'Weight (kg) *',
+  weight_unit_kg: 'kg',
+  weight_error_invalid: 'Enter a valid positive weight in kg.',
+  weight_saved_snackbar: 'Weight saved',
+  weight_deleted_snackbar: 'Weight entry deleted',
+  import_extra_counts: 'Also found: {0} custom dishes, {1} weight entries.',
 } as const;
 
 export type StringKey = keyof typeof en;
@@ -538,6 +551,19 @@ const ru: Record<StringKey, string> = {
   progress_goal_line: 'Норма: {0}',
   progress_prev_week: 'Предыдущие 7 дней',
   progress_next_week: 'Следующие 7 дней',
+
+  // Вес тела
+  weight_section_title: 'Вес тела',
+  weight_empty: 'Записей веса пока нет. Нажмите «Добавить», чтобы внести измерение.',
+  weight_dialog_add_title: 'Новая запись веса',
+  weight_dialog_edit_title: 'Редактировать вес',
+  weight_label_date: 'Дата',
+  weight_label_kg: 'Вес (кг) *',
+  weight_unit_kg: 'кг',
+  weight_error_invalid: 'Укажите корректный положительный вес в кг.',
+  weight_saved_snackbar: 'Вес сохранён',
+  weight_deleted_snackbar: 'Запись веса удалена',
+  import_extra_counts: 'Также найдено: своих блюд — {0}, записей веса — {1}.',
 };
 
 const tr: Record<StringKey, string> = {
@@ -806,6 +832,19 @@ const tr: Record<StringKey, string> = {
   progress_goal_line: 'Hedef: {0}',
   progress_prev_week: 'Önceki 7 gün',
   progress_next_week: 'Sonraki 7 gün',
+
+  // Vücut Ağırlığı
+  weight_section_title: 'Vücut ağırlığı',
+  weight_empty: 'Henüz kilo kaydı yok. Ölçüm eklemek için Ekle düğmesine dokunun.',
+  weight_dialog_add_title: 'Kilo kaydı ekle',
+  weight_dialog_edit_title: 'Kilo kaydını düzenle',
+  weight_label_date: 'Tarih',
+  weight_label_kg: 'Ağırlık (kg) *',
+  weight_unit_kg: 'kg',
+  weight_error_invalid: 'Geçerli, pozitif bir ağırlık (kg) girin.',
+  weight_saved_snackbar: 'Ağırlık kaydedildi',
+  weight_deleted_snackbar: 'Ağırlık kaydı silindi',
+  import_extra_counts: 'Ayrıca bulundu: {0} özel yemek, {1} kilo kaydı.',
 };
 
 export const STRINGS: Record<SupportedLanguage, Record<StringKey, string>> = {
