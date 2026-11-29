@@ -8,6 +8,7 @@ const en = {
   // Navigation
   tab_diary: 'Diary',
   tab_foods: 'Foods',
+  tab_progress: 'Progress',
   tab_settings: 'Settings',
 
   // Common
@@ -255,6 +256,18 @@ const en = {
   barcode_unavailable: 'Barcode scanner is unavailable on this device',
   barcode_error_missing_fields: 'Enter product name, positive weight, and all nutrition fields per 100 g',
   barcode_saved_snackbar: 'Saved barcode product: {0}',
+
+  // Progress & 7-day charts
+  progress_7d_title: 'Last 7 days',
+  progress_avg_based_on: 'Average across {0} of {1} logged days',
+  progress_no_data_7d: 'No logged days in this 7-day period.',
+  progress_avg_kcal: 'Avg calories',
+  progress_avg_protein: 'Avg protein',
+  progress_chart_kcal_title: 'Calories (7 days)',
+  progress_chart_protein_title: 'Protein (7 days)',
+  progress_goal_line: 'Goal: {0}',
+  progress_prev_week: 'Previous 7 days',
+  progress_next_week: 'Next 7 days',
 } as const;
 
 export type StringKey = keyof typeof en;
@@ -265,6 +278,7 @@ const ru: Record<StringKey, string> = {
   // Навигация
   tab_diary: 'Дневник',
   tab_foods: 'Продукты',
+  tab_progress: 'Графики',
   tab_settings: 'Настройки',
 
   // Общее
@@ -512,6 +526,18 @@ const ru: Record<StringKey, string> = {
   barcode_unavailable: 'Сканер штрихкодов недоступен на этом устройстве',
   barcode_error_missing_fields: 'Укажите название, вес больше 0 и все значения КБЖУ на 100 г',
   barcode_saved_snackbar: 'Сохранён продукт по штрихкоду: {0}',
+
+  // Графики за 7 дней
+  progress_7d_title: 'За 7 дней',
+  progress_avg_based_on: 'Среднее по {0} из {1} дн. с записями',
+  progress_no_data_7d: 'За эти 7 дней записей нет.',
+  progress_avg_kcal: 'Средние калории',
+  progress_avg_protein: 'Средний белок',
+  progress_chart_kcal_title: 'Калории (7 дней)',
+  progress_chart_protein_title: 'Белок (7 дней)',
+  progress_goal_line: 'Норма: {0}',
+  progress_prev_week: 'Предыдущие 7 дней',
+  progress_next_week: 'Следующие 7 дней',
 };
 
 const tr: Record<StringKey, string> = {
@@ -520,6 +546,7 @@ const tr: Record<StringKey, string> = {
   // Gezinme
   tab_diary: 'Günlük',
   tab_foods: 'Ürünler',
+  tab_progress: 'Grafikler',
   tab_settings: 'Ayarlar',
 
   // Genel
@@ -767,6 +794,18 @@ const tr: Record<StringKey, string> = {
   barcode_unavailable: 'Bu cihazda barkod tarayıcı kullanılamıyor',
   barcode_error_missing_fields: "Ürün adını, 0'dan büyük ağırlığı ve 100 g için tüm değerleri girin",
   barcode_saved_snackbar: 'Barkodlu ürün kaydedildi: {0}',
+
+  // 7 günlük grafikler
+  progress_7d_title: 'Son 7 gün',
+  progress_avg_based_on: 'Kayıtlı {0} / {1} günün ortalaması',
+  progress_no_data_7d: 'Bu 7 günlük dönemde kayıt yok.',
+  progress_avg_kcal: 'Ort. kalori',
+  progress_avg_protein: 'Ort. protein',
+  progress_chart_kcal_title: 'Kalori (7 gün)',
+  progress_chart_protein_title: 'Protein (7 gün)',
+  progress_goal_line: 'Hedef: {0}',
+  progress_prev_week: 'Önceki 7 gün',
+  progress_next_week: 'Sonraki 7 gün',
 };
 
 export const STRINGS: Record<SupportedLanguage, Record<StringKey, string>> = {

@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { IconDiary, IconFoods, IconSettings } from './components/Icons';
+import { IconChart, IconDiary, IconFoods, IconSettings } from './components/Icons';
 import { Snackbar, type SnackbarMessage } from './components/Snackbar';
 import {
   createBackup,
@@ -31,13 +31,14 @@ import { AiFoodAnalyzeDialog } from './ui/diary/AiFoodDialog';
 import { BarcodeProductDialog, type BarcodeSavedPayload } from './ui/diary/BarcodeProductDialog';
 import { DiaryScreen } from './ui/diary/DiaryScreen';
 import { FoodsScreen } from './ui/foods/FoodsScreen';
+import { ProgressScreen } from './ui/progress/ProgressScreen';
 import { SettingsScreen } from './ui/settings/SettingsScreen';
 
 const BarcodeScannerModal = lazy(() =>
   import('./ui/diary/BarcodeScannerModal').then((m) => ({ default: m.BarcodeScannerModal })),
 );
 
-type TabKey = 'diary' | 'foods' | 'settings';
+type TabKey = 'diary' | 'foods' | 'progress' | 'settings';
 
 export interface AppProps {
   database?: AppDatabase;
@@ -399,6 +400,11 @@ export const App: React.FC<AppProps> = ({
     [db],
   );
 
+  const handleLoadEntriesForDates = useCallback(
+    (dateKeys: readonly string[]) => db.getDiaryEntriesForDates(dateKeys),
+    [db],
+  );
+
   const handleCopyEntriesToDate = useCallback(
     async (targetDateKey: string, entriesToInsert: DiaryEntry[]) => {
       if (entriesToInsert.length === 0) return;
@@ -540,6 +546,17 @@ export const App: React.FC<AppProps> = ({
           />
         )}
 
+        {selectedTab === 'progress' && (
+          <ProgressScreen
+            selectedDateKey={selectedDateKey}
+            dailyKcalGoal={settings.dailyKcalGoal}
+            dailyProteinGoalG={dailyProteinGoalG}
+            language={language}
+            t={t}
+            loadEntriesForDates={handleLoadEntriesForDates}
+          />
+        )}
+
         {selectedTab === 'settings' && (
           <SettingsScreen
             currentLanguage={language}
@@ -629,6 +646,16 @@ export const App: React.FC<AppProps> = ({
               <IconFoods size={22} />
             </span>
             <span>{t('tab_foods')}</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${selectedTab === 'progress' ? 'active' : ''}`}
+            onClick={() => setSelectedTab('progress')}
+          >
+            <span className="nav-pill">
+              <IconChart size={22} />
+            </span>
+            <span>{t('tab_progress')}</span>
           </button>
           <button
             type="button"
