@@ -115,3 +115,17 @@ export const IconStarOutline: React.FC<IconProps> = (props) => (
     path="M22,9.24l-7.19,-0.62L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21 12,17.27 18.18,21l-1.63,-7.03L22,9.24zM12,15.4l-3.76,2.27 1,-4.28 -3.32,-2.88 4.38,-0.38L12,6.1l1.71,4.04 4.38,0.38 -3.32,2.88 1,4.28L12,15.4z"
   />
 );
+
+export const IconCopy: React.FC<IconProps> = (props) => (
+  <SvgIcon
+    {...props}
+    path="M16,1H4c-1.1,0 -2,0.9 -2,2v14h2V3h12V1zM19,5H8c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h11c1.1,0 2,-0.9 2,-2V7c0,-1.1 -0.9,-2 -2,-2zM19,21H8V7h11v14z"
+  />
+);
+
+export const IconChart: React.FC<IconProps> = (props) => (
+  <SvgIcon
+    {...props}
+    path="M5,9.2h3V19H5V9.2zM10.6,5h2.8v14h-2.8V5zM16.2,13H19v6h-2.8V13z"
+  />
+);

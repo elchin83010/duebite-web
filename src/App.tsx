@@ -394,6 +394,27 @@ export const App: React.FC<AppProps> = ({
     [db, refreshDiary, refreshLibraries, selectedDateKey, showSnackbar],
   );
 
+  const handleLoadEntriesForDate = useCallback(
+    (dateKey: string) => db.getDiaryEntriesForDate(dateKey),
+    [db],
+  );
+
+  const handleCopyEntriesToDate = useCallback(
+    async (targetDateKey: string, entriesToInsert: DiaryEntry[]) => {
+      if (entriesToInsert.length === 0) return;
+      await db.insertDiaryEntries(entriesToInsert);
+      for (const entry of entriesToInsert) {
+        await foodRepository.recordDiaryEntryUsed(entry);
+      }
+      if (targetDateKey === selectedDateKey) {
+        await refreshDiary(selectedDateKey);
+      }
+      await refreshLibraries();
+      showSnackbar(t('copy_success_snackbar', entriesToInsert.length));
+    },
+    [db, foodRepository, refreshDiary, refreshLibraries, selectedDateKey, showSnackbar, t],
+  );
+
   const handleOpenAiAnalyze = useCallback((mealType: MealTypeValue) => {
     setAiInitialMealType(mealType);
     setShowAiDialog(true);
@@ -490,6 +511,10 @@ export const App: React.FC<AppProps> = ({
             onToggleHistoryFavorite={(history) => void handleToggleHistoryFavorite(history)}
             onOpenAiAnalyze={handleOpenAiAnalyze}
             onOpenBarcodeScan={handleOpenBarcodeScan}
+            onLoadEntriesForDate={handleLoadEntriesForDate}
+            onCopyEntriesToDate={(targetDate, list) =>
+              void handleCopyEntriesToDate(targetDate, list)
+            }
           />
         )}
 

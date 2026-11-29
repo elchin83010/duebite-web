@@ -3,6 +3,7 @@ import {
   IconAdd,
   IconAi,
   IconBarcode,
+  IconCopy,
   IconDelete,
   IconRepeat,
   IconSearch,
@@ -39,6 +40,7 @@ import {
 import type { Translator } from '../../i18n/locale';
 import type { SupportedLanguage } from '../../i18n/strings';
 import { SwapDatabaseFoodDialog } from '../SwapDatabaseFoodDialog';
+import { CopyMealsModal, type CopyModalMode } from './CopyMealsModal';
 
 interface EntryDraft {
   foodName: string;
@@ -107,6 +109,8 @@ export interface DiaryScreenProps {
   onToggleHistoryFavorite: (history: FoodHistory) => void;
   onOpenAiAnalyze: (mealType: MealTypeValue) => void;
   onOpenBarcodeScan: (mealType: MealTypeValue) => void;
+  onLoadEntriesForDate: (dateKey: string) => Promise<DiaryEntry[]>;
+  onCopyEntriesToDate: (targetDateKey: string, entriesToInsert: DiaryEntry[]) => void;
 }
 
 export const DiaryScreen: React.FC<DiaryScreenProps> = ({
@@ -130,6 +134,8 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
   onToggleHistoryFavorite,
   onOpenAiAnalyze,
   onOpenBarcodeScan,
+  onLoadEntriesForDate,
+  onCopyEntriesToDate,
 }) => {
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [dateInputValue, setDateInputValue] = useState(selectedDateKey);
@@ -144,6 +150,7 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
   const [editingEntry, setEditingEntry] = useState<DiaryEntry | null>(null);
   const [creatingEntryDraft, setCreatingEntryDraft] = useState<EntryDraft | null>(null);
   const [quickLogItem, setQuickLogItem] = useState<QuickLogDraft | null>(null);
+  const [copyModalMode, setCopyModalMode] = useState<CopyModalMode | null>(null);
 
   const totals = useMemo(() => calculateDayTotals(entries), [entries]);
 
@@ -312,11 +319,24 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
 
       {/* Diary Entries Table or Empty State */}
       {entries.length === 0 ? (
-        <div className="card-subtle" style={{ padding: 24, textAlign: 'center' }}>
+        <div className="card-subtle stack" style={{ padding: 24, textAlign: 'center', alignItems: 'center' }}>
           <div style={{ fontWeight: 600, fontSize: '1rem' }}>{t('diary_empty_title')}</div>
-          <div className="muted text-sm" style={{ marginTop: 8 }}>
-            {t('diary_empty_desc')}
-          </div>
+          <div className="muted text-sm">{t('diary_empty_desc')}</div>
+          <button
+            type="button"
+            className="btn btn-tonal"
+            style={{ marginTop: 4 }}
+            onClick={() =>
+              setCopyModalMode({
+                kind: 'yesterday',
+                sourceDateKey: shiftDateKey(selectedDateKey, -1),
+                targetDateKey: selectedDateKey,
+              })
+            }
+          >
+            <IconRepeat size={16} />
+            {t('action_same_as_yesterday')}
+          </button>
         </div>
       ) : (
         <section style={{ borderRadius: 12, overflow: 'hidden', boxShadow: 'var(--md-shadow-1)' }}>
@@ -339,12 +359,30 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
                   <span className="text-primary text-sm" style={{ fontWeight: 700 }}>
                     {t(mealTypeLabelKey(meal))}
                   </span>
-                  <span className="muted text-xs">
-                    {formatNumber(mealTotals.kcal, 0)} {t('unit_kcal')} · {t('macro_protein_short')}{' '}
-                    {formatNumber(mealTotals.protein)} · {t('macro_fat_short')}{' '}
-                    {formatNumber(mealTotals.fat)} · {t('macro_carbs_short')}{' '}
-                    {formatNumber(mealTotals.carbs)}
-                  </span>
+                  <div className="row" style={{ gap: 6 }}>
+                    <span className="muted text-xs">
+                      {formatNumber(mealTotals.kcal, 0)} {t('unit_kcal')} ·{' '}
+                      {t('macro_protein_short')} {formatNumber(mealTotals.protein)} ·{' '}
+                      {t('macro_fat_short')} {formatNumber(mealTotals.fat)} ·{' '}
+                      {t('macro_carbs_short')} {formatNumber(mealTotals.carbs)}
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn-sm text-primary"
+                      aria-label={t('action_copy_meal')}
+                      title={t('action_copy_meal')}
+                      onClick={() =>
+                        setCopyModalMode({
+                          kind: 'meal',
+                          sourceDateKey: selectedDateKey,
+                          mealType: meal,
+                          sourceEntries: list,
+                        })
+                      }
+                    >
+                      <IconCopy size={15} />
+                    </button>
+                  </div>
                 </div>
 
                 {list.map((entry) => {
@@ -568,6 +606,21 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
             >
               <IconBarcode size={16} />
               {t('action_scan_barcode')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-outlined"
+              onClick={() => {
+                setShowAddDialog(false);
+                setCopyModalMode({
+                  kind: 'yesterday',
+                  sourceDateKey: shiftDateKey(selectedDateKey, -1),
+                  targetDateKey: selectedDateKey,
+                });
+              }}
+            >
+              <IconRepeat size={16} />
+              {t('action_same_as_yesterday')}
             </button>
             {customFoods.length > 0 && (
               <button
@@ -930,6 +983,20 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
               barcode: saved.barcode,
             });
             setEditingEntry(null);
+          }}
+        />
+      )}
+      {/* Copy Meals / Same as Yesterday Modal */}
+      {copyModalMode && (
+        <CopyMealsModal
+          mode={copyModalMode}
+          language={language}
+          t={t}
+          loadEntriesForDate={onLoadEntriesForDate}
+          onDismiss={() => setCopyModalMode(null)}
+          onConfirmCopy={(targetDate, toInsert) => {
+            onCopyEntriesToDate(targetDate, toInsert);
+            setCopyModalMode(null);
           }}
         />
       )}
