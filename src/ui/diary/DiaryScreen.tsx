@@ -11,6 +11,7 @@ import {
 } from '../../components/Icons';
 import { Modal } from '../../components/Modal';
 import type { FoodRepository } from '../../data/foodRepository';
+import { calculateDishPer100g, dishToFoodCandidate } from '../../domain/dishCalculator';
 import {
   calculateDayTotals,
   calculateEntryMacros,
@@ -29,6 +30,7 @@ import {
   foodSourceLabelKey,
   mealTypeLabelKey,
   normalizeMealType,
+  type CustomDish,
   type CustomFood,
   type DiaryEntry,
   type FoodHistory,
@@ -89,6 +91,7 @@ export interface DiaryScreenProps {
   onDateChange: (dateKey: string) => void;
   entries: DiaryEntry[];
   customFoods: CustomFood[];
+  customDishes: CustomDish[];
   recentFoods: FoodHistory[];
   favoriteFoods: FoodHistory[];
   dailyKcalGoal: number;
@@ -111,6 +114,7 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
   onDateChange,
   entries,
   customFoods,
+  customDishes,
   recentFoods,
   favoriteFoods,
   dailyKcalGoal,
@@ -131,6 +135,7 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
   const [dateInputValue, setDateInputValue] = useState(selectedDateKey);
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [showCustomFoodPicker, setShowCustomFoodPicker] = useState(false);
+  const [showCustomDishPicker, setShowCustomDishPicker] = useState(false);
   const [showInlineSearchDialog, setShowInlineSearchDialog] = useState(false);
   const [activeMealForAdd, setActiveMealForAdd] = useState<MealTypeValue>(() =>
     defaultMealTypeForNow(),
@@ -576,6 +581,18 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
                 {t('action_from_my_foods')}
               </button>
             )}
+            {customDishes.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-outlined"
+                onClick={() => {
+                  setShowAddDialog(false);
+                  setShowCustomDishPicker(true);
+                }}
+              >
+                {t('action_from_my_dishes')}
+              </button>
+            )}
           </div>
 
           {favoriteFoods.length > 0 && (
@@ -735,6 +752,71 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
                 </div>
               </button>
             ))}
+          </div>
+        </Modal>
+      )}
+
+      {/* Custom Dish Picker Dialog */}
+      {showCustomDishPicker && (
+        <Modal
+          title={t('action_from_my_dishes')}
+          onDismiss={() => setShowCustomDishPicker(false)}
+          actions={
+            <button
+              type="button"
+              className="btn btn-text"
+              onClick={() => setShowCustomDishPicker(false)}
+            >
+              {t('btn_cancel')}
+            </button>
+          }
+        >
+          <div className="stack-sm">
+            {customDishes.map((dish) => {
+              const per100 = calculateDishPer100g(dish.ingredients, dish.cookedWeightGrams);
+              const cand = dishToFoodCandidate(dish);
+              return (
+                <button
+                  key={dish.id}
+                  type="button"
+                  className="surface-tonal"
+                  style={{
+                    textAlign: 'left',
+                    border: 'none',
+                    padding: 12,
+                    cursor: 'pointer',
+                    width: '100%',
+                  }}
+                  onClick={() => {
+                    setShowCustomDishPicker(false);
+                    setQuickLogItem({
+                      cacheKey: cand.cacheKey,
+                      foodName: cand.name,
+                      dbProductName: '',
+                      barcode: '',
+                      kcalPer100g: cand.kcalPer100g,
+                      proteinPer100g: cand.proteinPer100g,
+                      fatPer100g: cand.fatPer100g,
+                      carbsPer100g: cand.carbsPer100g,
+                      sourceType: FoodSource.CUSTOM,
+                      initialGrams: cand.lastGrams,
+                      initialMealType: activeMealForAdd,
+                    });
+                  }}
+                >
+                  <div style={{ fontWeight: 600 }}>{dish.name}</div>
+                  <div className="muted text-xs" style={{ marginTop: 2 }}>
+                    {t(
+                      'food_per_100g_summary',
+                      formatNumber(per100.kcal, 0),
+                      formatNumber(per100.protein),
+                      formatNumber(per100.fat),
+                      formatNumber(per100.carbs),
+                    )}
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </Modal>
       )}

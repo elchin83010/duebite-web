@@ -9,6 +9,7 @@ import {
 } from '../../components/Icons';
 import { Modal } from '../../components/Modal';
 import type { FoodRepository } from '../../data/foodRepository';
+import { calculateDishPer100g, dishToFoodCandidate } from '../../domain/dishCalculator';
 import {
   calculateMacros,
   formatNumber,
@@ -21,16 +22,19 @@ import {
   foodSourceLabelKey,
   historyKeyFor,
   type CachedFood,
+  type CustomDish,
   type CustomFood,
   type FoodCandidate,
   type FoodSearchResult,
 } from '../../domain/types';
 import type { Translator } from '../../i18n/locale';
+import { CustomDishDialog } from './CustomDishDialog';
 
 type SourceFilter = 'ALL' | 'CUSTOM' | 'CACHE' | 'USDA' | 'OPEN_FOOD_FACTS';
 
 export interface FoodsScreenProps {
   customFoods: CustomFood[];
+  customDishes: CustomDish[];
   cachedFoods: CachedFood[];
   foodRepository: FoodRepository;
   usdaApiKey: string;
@@ -40,11 +44,15 @@ export interface FoodsScreenProps {
   onInsertCustomFood: (food: CustomFood) => void;
   onUpdateCustomFood: (food: CustomFood) => void;
   onDeleteCustomFood: (food: CustomFood) => void;
+  onInsertCustomDish: (dish: Omit<CustomDish, 'id' | 'createdAt' | 'updatedAt'>) => void;
+  onUpdateCustomDish: (dish: CustomDish) => void;
+  onDeleteCustomDish: (dish: CustomDish) => void;
   onLogCandidateToDiary: (candidate: FoodCandidate, grams: number) => void;
 }
 
 export const FoodsScreen: React.FC<FoodsScreenProps> = ({
   customFoods,
+  customDishes,
   cachedFoods,
   foodRepository,
   usdaApiKey,
@@ -54,6 +62,9 @@ export const FoodsScreen: React.FC<FoodsScreenProps> = ({
   onInsertCustomFood,
   onUpdateCustomFood,
   onDeleteCustomFood,
+  onInsertCustomDish,
+  onUpdateCustomDish,
+  onDeleteCustomDish,
   onLogCandidateToDiary,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -64,6 +75,8 @@ export const FoodsScreen: React.FC<FoodsScreenProps> = ({
 
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [editingFood, setEditingFood] = useState<CustomFood | null>(null);
+  const [showCreateDishDialog, setShowCreateDishDialog] = useState(false);
+  const [editingDish, setEditingDish] = useState<CustomDish | null>(null);
   const [loggingCandidate, setLoggingCandidate] = useState<FoodCandidate | null>(null);
 
   const triggerSearch = async (e?: React.FormEvent) => {
@@ -307,6 +320,80 @@ export const FoodsScreen: React.FC<FoodsScreenProps> = ({
             })
           )}
 
+          {/* My Dishes (Recipes) */}
+          <div className="row-between" style={{ marginTop: 8 }}>
+            <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700 }}>
+              {t('foods_dishes_title')}
+            </h2>
+            <button
+              type="button"
+              className="btn btn-tonal"
+              data-testid="btn-add-dish"
+              onClick={() => setShowCreateDishDialog(true)}
+            >
+              <IconAdd size={18} />
+              {t('btn_add')}
+            </button>
+          </div>
+
+          {customDishes.length === 0 ? (
+            <div className="card-subtle muted text-sm" style={{ padding: 16 }}>
+              {t('foods_dishes_empty')}
+            </div>
+          ) : (
+            customDishes.map((dish) => {
+              const per100 = calculateDishPer100g(dish.ingredients, dish.cookedWeightGrams);
+              const asCandidate = dishToFoodCandidate(dish);
+              return (
+                <div key={`dish_${dish.id}`} className="card row" style={{ padding: '10px 12px' }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 600 }}>{dish.name}</div>
+                    <div className="muted text-xs" style={{ marginTop: 2 }}>
+                      {t(
+                        'dish_meta_summary',
+                        dish.ingredients.length,
+                        formatNumber(dish.cookedWeightGrams),
+                      )}
+                    </div>
+                    <div className="muted text-xs" style={{ marginTop: 2 }}>
+                      {t(
+                        'food_per_100g_summary',
+                        formatNumber(per100.kcal, 0),
+                        formatNumber(per100.protein),
+                        formatNumber(per100.fat),
+                        formatNumber(per100.carbs),
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-tonal"
+                    style={{ minHeight: 34, padding: '4px 12px', fontSize: '0.82rem' }}
+                    onClick={() => setLoggingCandidate(asCandidate)}
+                  >
+                    {t('btn_add_to_diary')}
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    aria-label={t('cd_edit')}
+                    onClick={() => setEditingDish(dish)}
+                  >
+                    <IconEdit size={18} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    aria-label={t('cd_delete')}
+                    onClick={() => onDeleteCustomDish(dish)}
+                  >
+                    <IconDelete size={18} />
+                  </button>
+                </div>
+              );
+            })
+          )}
+
           {/* Offline Cache */}
           <h3 style={{ margin: '8px 0 0', fontSize: '1rem', fontWeight: 700 }}>
             {t('foods_cache_title', cachedFoods.length)}
@@ -384,6 +471,44 @@ export const FoodsScreen: React.FC<FoodsScreenProps> = ({
               carbsPer100g: carbs,
             });
             setEditingFood(null);
+          }}
+        />
+      )}
+
+      {/* Create Custom Dish */}
+      {showCreateDishDialog && (
+        <CustomDishDialog
+          title={t('dialog_new_dish_title')}
+          initialDish={null}
+          foodRepository={foodRepository}
+          usdaApiKey={usdaApiKey}
+          t={t}
+          onDismiss={() => setShowCreateDishDialog(false)}
+          onSave={(payload) => {
+            onInsertCustomDish(payload);
+            setShowCreateDishDialog(false);
+          }}
+        />
+      )}
+
+      {/* Edit Custom Dish */}
+      {editingDish && (
+        <CustomDishDialog
+          title={t('dialog_edit_dish_title')}
+          initialDish={editingDish}
+          foodRepository={foodRepository}
+          usdaApiKey={usdaApiKey}
+          t={t}
+          onDismiss={() => setEditingDish(null)}
+          onSave={(payload) => {
+            onUpdateCustomDish({
+              ...editingDish,
+              name: payload.name,
+              ingredients: payload.ingredients,
+              cookedWeightGrams: payload.cookedWeightGrams,
+              updatedAt: Date.now(),
+            });
+            setEditingDish(null);
           }}
         />
       )}

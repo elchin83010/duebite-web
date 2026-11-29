@@ -63,7 +63,7 @@ describe('Diary and Foods screens', () => {
     fireEvent.click(screen.getByText('Foods'));
     expect(await screen.findByText('My products')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('Add'));
+    fireEvent.click(screen.getAllByText('Add')[0]);
     fireEvent.change(screen.getByLabelText('Product name *'), { target: { value: 'Protein Shake' } });
     fireEvent.change(screen.getByLabelText('Calories (kcal / 100 g) *'), {
       target: { value: '120' },

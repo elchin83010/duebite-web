@@ -16,6 +16,7 @@ import {
   FoodSource,
   defaultMealTypeForNow,
   type CachedFood,
+  type CustomDish,
   type CustomFood,
   type DiaryEntry,
   type FoodCandidate,
@@ -75,6 +76,7 @@ export const App: React.FC<AppProps> = ({
 
   const [entries, setEntries] = useState<DiaryEntry[]>([]);
   const [customFoods, setCustomFoods] = useState<CustomFood[]>([]);
+  const [customDishes, setCustomDishes] = useState<CustomDish[]>([]);
   const [cachedFoods, setCachedFoods] = useState<CachedFood[]>([]);
   const [recentFoods, setRecentFoods] = useState<FoodHistory[]>([]);
   const [favoriteFoods, setFavoriteFoods] = useState<FoodHistory[]>([]);
@@ -126,14 +128,16 @@ export const App: React.FC<AppProps> = ({
   );
 
   const refreshLibraries = useCallback(async () => {
-    const [customs, cached, recents, favs, proteinGoal] = await Promise.all([
+    const [customs, dishes, cached, recents, favs, proteinGoal] = await Promise.all([
       db.getAllCustomFoods(),
+      db.getAllCustomDishes(),
       db.getRecentCachedFoods(50),
       db.getRecentFoodHistory(40),
       db.getFavoriteFoodHistory(),
       db.getDailyProteinGoal(),
     ]);
     setCustomFoods(customs);
+    setCustomDishes(dishes);
     setCachedFoods(cached);
     setRecentFoods(recents);
     setFavoriteFoods(favs);
@@ -267,6 +271,32 @@ export const App: React.FC<AppProps> = ({
     async (food: CustomFood) => {
       if (food.id === undefined) return;
       await db.deleteCustomFood(food.id);
+      await refreshLibraries();
+    },
+    [db, refreshLibraries],
+  );
+
+  const handleInsertCustomDish = useCallback(
+    async (dish: Omit<CustomDish, 'id' | 'createdAt' | 'updatedAt'>) => {
+      const now = Date.now();
+      await db.insertCustomDish({ ...dish, createdAt: now, updatedAt: now });
+      await refreshLibraries();
+    },
+    [db, refreshLibraries],
+  );
+
+  const handleUpdateCustomDish = useCallback(
+    async (dish: CustomDish) => {
+      await db.updateCustomDish(dish);
+      await refreshLibraries();
+    },
+    [db, refreshLibraries],
+  );
+
+  const handleDeleteCustomDish = useCallback(
+    async (dish: CustomDish) => {
+      if (dish.id === undefined) return;
+      await db.deleteCustomDish(dish.id);
       await refreshLibraries();
     },
     [db, refreshLibraries],
@@ -444,6 +474,7 @@ export const App: React.FC<AppProps> = ({
             onDateChange={setSelectedDateKey}
             entries={entries}
             customFoods={customFoods}
+            customDishes={customDishes}
             recentFoods={recentFoods}
             favoriteFoods={favoriteFoods}
             dailyKcalGoal={settings.dailyKcalGoal}
@@ -465,6 +496,7 @@ export const App: React.FC<AppProps> = ({
         {selectedTab === 'foods' && (
           <FoodsScreen
             customFoods={customFoods}
+            customDishes={customDishes}
             cachedFoods={cachedFoods}
             foodRepository={foodRepository}
             usdaApiKey={settings.usdaApiKey}
@@ -474,6 +506,9 @@ export const App: React.FC<AppProps> = ({
             onInsertCustomFood={(food) => void handleInsertCustomFood(food)}
             onUpdateCustomFood={(food) => void handleUpdateCustomFood(food)}
             onDeleteCustomFood={(food) => void handleDeleteCustomFood(food)}
+            onInsertCustomDish={(dish) => void handleInsertCustomDish(dish)}
+            onUpdateCustomDish={(dish) => void handleUpdateCustomDish(dish)}
+            onDeleteCustomDish={(dish) => void handleDeleteCustomDish(dish)}
             onLogCandidateToDiary={(candidate, grams) =>
               void handleLogCandidateToDiary(candidate, grams)
             }

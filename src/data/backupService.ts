@@ -2,8 +2,10 @@ import {
   FoodSource,
   normalizeMealType,
   type CachedFood,
+  type CustomDish,
   type CustomFood,
   type DiaryEntry,
+  type DishIngredient,
   type FoodHistory,
 } from '../domain/types';
 import { normalizeLanguage } from '../i18n/locale';
@@ -25,6 +27,7 @@ export interface DueBiteBackup {
   };
   diaryEntries: Omit<DiaryEntry, 'id'>[];
   customFoods: Omit<CustomFood, 'id'>[];
+  customDishes: Omit<CustomDish, 'id'>[];
   cachedFoods: Omit<CachedFood, 'id'>[];
   foodHistory: FoodHistory[];
 }
@@ -53,13 +56,15 @@ export async function createBackup(
     language: SupportedLanguage;
   },
 ): Promise<DueBiteBackup> {
-  const [diaryEntries, customFoods, cachedFoods, foodHistory, storedProteinGoal] = await Promise.all([
-    db.getAllDiaryEntries(),
-    db.getAllCustomFoods(),
-    db.getAllCachedFoods(),
-    db.getAllFoodHistory(),
-    db.getDailyProteinGoal(),
-  ]);
+  const [diaryEntries, customFoods, customDishes, cachedFoods, foodHistory, storedProteinGoal] =
+    await Promise.all([
+      db.getAllDiaryEntries(),
+      db.getAllCustomFoods(),
+      db.getAllCustomDishes(),
+      db.getAllCachedFoods(),
+      db.getAllFoodHistory(),
+      db.getDailyProteinGoal(),
+    ]);
 
   const resolvedProteinGoal =
     settings.dailyProteinGoalG !== undefined ? settings.dailyProteinGoalG : storedProteinGoal;
@@ -80,6 +85,7 @@ export async function createBackup(
     },
     diaryEntries: diaryEntries.map(({ id: _id, ...rest }) => rest),
     customFoods: customFoods.map(({ id: _id, ...rest }) => rest),
+    customDishes: customDishes.map(({ id: _id, ...rest }) => rest),
     cachedFoods: cachedFoods.map(({ id: _id, ...rest }) => rest),
     foodHistory,
   };
@@ -215,6 +221,42 @@ export function parseBackupJson(rawText: string): DueBiteBackup {
     });
   }
 
+  const customDishes: Omit<CustomDish, 'id'>[] = [];
+  if (Array.isArray(obj.customDishes)) {
+    for (const item of obj.customDishes) {
+      if (!item || typeof item !== 'object') continue;
+      const r = item as Record<string, unknown>;
+      const name = asString(r.name).trim();
+      const rawIngredients = Array.isArray(r.ingredients) ? r.ingredients : [];
+      const ingredients: DishIngredient[] = [];
+      for (const ingItem of rawIngredients) {
+        if (!ingItem || typeof ingItem !== 'object') continue;
+        const ir = ingItem as Record<string, unknown>;
+        const ingName = asString(ir.name).trim();
+        if (!ingName) continue;
+        ingredients.push({
+          name: ingName,
+          grams: asPositiveNumber(ir.grams, 100),
+          kcalPer100g: asFiniteNumber(ir.kcalPer100g, 0),
+          proteinPer100g: asFiniteNumber(ir.proteinPer100g, 0),
+          fatPer100g: asFiniteNumber(ir.fatPer100g, 0),
+          carbsPer100g: asFiniteNumber(ir.carbsPer100g, 0),
+          sourceType: asString(ir.sourceType, FoodSource.MANUAL) || FoodSource.MANUAL,
+          cacheKey: asString(ir.cacheKey) || undefined,
+          barcode: asString(ir.barcode) || undefined,
+        });
+      }
+      if (!name || ingredients.length === 0) continue;
+      customDishes.push({
+        name,
+        ingredients,
+        cookedWeightGrams: asPositiveNumber(r.cookedWeightGrams, 100),
+        createdAt: asFiniteNumber(r.createdAt, Date.now()),
+        updatedAt: asFiniteNumber(r.updatedAt, Date.now()),
+      });
+    }
+  }
+
   return {
     format: BACKUP_FORMAT,
     version: asFiniteNumber(obj.version, BACKUP_VERSION),
@@ -222,6 +264,7 @@ export function parseBackupJson(rawText: string): DueBiteBackup {
     settings: { dailyKcalGoal: goal, dailyProteinGoalG, language: lang },
     diaryEntries,
     customFoods,
+    customDishes,
     cachedFoods,
     foodHistory,
   };
@@ -239,6 +282,9 @@ export async function importBackup(
     for (const food of backup.customFoods) {
       await db.insertCustomFood(food);
     }
+    for (const dish of backup.customDishes) {
+      await db.insertCustomDish(dish);
+    }
     await db.upsertCachedFoods(backup.cachedFoods);
     await db.trimCachedFoods(MAX_CACHE_ITEMS);
     for (const hist of backup.foodHistory) {
@@ -251,10 +297,11 @@ export async function importBackup(
     await db.setDailyProteinGoal(backup.settings.dailyProteinGoalG);
   }
 
-  // Merge mode: deduplicate diary entries and custom foods, upsert cache and history.
-  const [existingDiary, existingCustom] = await Promise.all([
+  // Merge mode: deduplicate diary entries, custom foods, and custom dishes; upsert cache and history.
+  const [existingDiary, existingCustom, existingDishes] = await Promise.all([
     db.getAllDiaryEntries(),
     db.getAllCustomFoods(),
+    db.getAllCustomDishes(),
   ]);
 
   const diaryKeys = new Set(
@@ -280,6 +327,19 @@ export async function importBackup(
     if (!customKeys.has(k)) {
       customKeys.add(k);
       await db.insertCustomFood(food);
+    }
+  }
+
+  const dishKeys = new Set(
+    existingDishes.map(
+      (d) => `${d.name.toLowerCase()}|${d.cookedWeightGrams}|${d.ingredients.length}`,
+    ),
+  );
+  for (const dish of backup.customDishes) {
+    const k = `${dish.name.toLowerCase()}|${dish.cookedWeightGrams}|${dish.ingredients.length}`;
+    if (!dishKeys.has(k)) {
+      dishKeys.add(k);
+      await db.insertCustomDish(dish);
     }
   }
 
