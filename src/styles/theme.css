@@ -789,6 +789,28 @@ select {
   padding: 8px 4px;
 }
 
+/* AI Photo Dropzone */
+.dropzone {
+  border: 2px dashed var(--md-outline-variant);
+  border-radius: 12px;
+  padding: 12px;
+  text-align: center;
+  background-color: color-mix(in srgb, var(--md-surface-variant) 28%, transparent);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.dropzone.dragging {
+  border-color: var(--md-primary);
+  background-color: color-mix(in srgb, var(--md-primary-container) 45%, transparent);
+}
+
+.progress-fill-secondary {
+  height: 100%;
+  border-radius: 4px;
+  background-color: var(--md-secondary);
+  transition: width 0.25s ease;
+}
+
 @media (max-width: 390px) {
   .app-main {
     padding-left: 10px;

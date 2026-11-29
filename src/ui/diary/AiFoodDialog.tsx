@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { IconAi, IconCamera, IconDelete } from '../../components/Icons';
 import { Modal } from '../../components/Modal';
 import type { FoodRepository } from '../../data/foodRepository';
@@ -30,7 +30,14 @@ import type {
   GeminiErrorReason,
   GeminiFoodClient,
 } from '../../network/geminiFoodClient';
-import { prepareScaledJpeg } from '../../util/imageUtils';
+import {
+  ACCEPTED_IMAGE_ACCEPT,
+  canReadClipboardImages,
+  extractImageFromDataTransfer,
+  isSupportedImageFile,
+  prepareScaledJpeg,
+  readImageFromClipboard,
+} from '../../util/imageUtils';
 import { SwapDatabaseFoodDialog } from '../SwapDatabaseFoodDialog';
 
 const OVERALL_ANALYSIS_TIMEOUT_MS = 90_000;
@@ -96,18 +103,24 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
   const [inputText, setInputText] = useState('');
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<AiResolvedFoodDraft[] | null>(null);
   const [swapTargetId, setSwapTargetId] = useState<number | null>(null);
+  const [showAddFromDbDialog, setShowAddFromDbDialog] = useState(false);
   const [selectedMealType, setSelectedMealType] = useState<MealTypeValue>(
     normalizeMealType(initialMealType),
   );
 
+  const nextLocalIdRef = useRef(1000);
+  const dragDepthRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
+
+  const supportsClipboardButton = useMemo(() => canReadClipboardImages(), []);
 
   useEffect(() => {
     return () => {
@@ -120,10 +133,51 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
       setPhotoPreviewUrl(null);
       return;
     }
+    if (typeof URL.createObjectURL !== 'function') {
+      setPhotoPreviewUrl(null);
+      return;
+    }
     const url = URL.createObjectURL(photoFile);
     setPhotoPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
+    return () => {
+      if (typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(url);
+      }
+    };
   }, [photoFile]);
+
+  const attachImageFile = useCallback(
+    (file: File) => {
+      if (!isSupportedImageFile(file, file.name)) {
+        setErrorText(t('ai_error_unsupported_image'));
+        return;
+      }
+      setPhotoFile(file);
+      setErrorText(null);
+    },
+    [t],
+  );
+
+  // Ctrl+V paste listener on Step 1 — only intercepts when clipboard has an image;
+  // normal text paste into textarea works untouched.
+  useEffect(() => {
+    if (drafts !== null) return;
+
+    const handlePaste = (e: ClipboardEvent) => {
+      if (isAnalyzing) return;
+      const { file, hadUnsupportedFile } = extractImageFromDataTransfer(e.clipboardData);
+      if (file) {
+        e.preventDefault();
+        attachImageFile(file);
+      } else if (hadUnsupportedFile) {
+        e.preventDefault();
+        setErrorText(t('ai_error_unsupported_image'));
+      }
+    };
+
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [drafts, isAnalyzing, attachImageFile, t]);
 
   const cancelAndDismiss = () => {
     abortControllerRef.current?.abort();
@@ -136,8 +190,62 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
     const file = e.target.files?.[0] ?? null;
     e.target.value = '';
     if (file) {
-      setPhotoFile(file);
-      setErrorText(null);
+      attachImageFile(file);
+    }
+  };
+
+  const handlePasteButtonClick = async () => {
+    if (isAnalyzing) return;
+    const res = await readImageFromClipboard();
+    if (res.status === 'ok') {
+      attachImageFile(res.file);
+    } else if (res.status === 'unsupported_type') {
+      setErrorText(t('ai_error_unsupported_image'));
+    } else if (res.status === 'no_image') {
+      setErrorText(t('ai_error_clipboard_no_image'));
+    } else {
+      setErrorText(t('ai_error_clipboard_denied'));
+    }
+  };
+
+  const handleDragEnter = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (isAnalyzing) return;
+    dragDepthRef.current += 1;
+    setIsDraggingOver(true);
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (isAnalyzing) return;
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'copy';
+    }
+    if (!isDraggingOver) setIsDraggingOver(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDraggingOver(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
+    setIsDraggingOver(false);
+    if (isAnalyzing) return;
+    const { file, hadUnsupportedFile } = extractImageFromDataTransfer(e.dataTransfer);
+    if (file) {
+      attachImageFile(file);
+    } else if (hadUnsupportedFile) {
+      setErrorText(t('ai_error_unsupported_image'));
     }
   };
 
@@ -222,8 +330,92 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
     }
   };
 
+  const reviewTotals = useMemo(() => {
+    if (!drafts) return { kcal: 0, protein: 0, fat: 0, carbs: 0 };
+    let kcal = 0;
+    let protein = 0;
+    let fat = 0;
+    let carbs = 0;
+    for (const d of drafts) {
+      const m = calculateMacros(
+        parsePositiveDouble(d.gramsText) ?? 0,
+        parseNonNegativeDouble(d.kcalText) ?? 0,
+        parseNonNegativeDouble(d.proteinText) ?? 0,
+        parseNonNegativeDouble(d.fatText) ?? 0,
+        parseNonNegativeDouble(d.carbsText) ?? 0,
+      );
+      kcal += m.kcal;
+      protein += m.protein;
+      fat += m.fat;
+      carbs += m.carbs;
+    }
+    return { kcal, protein, fat, carbs };
+  }, [drafts]);
+
+  const handleAddManualDraft = () => {
+    const id = nextLocalIdRef.current++;
+    setDrafts((prev) => [
+      ...(prev ?? []),
+      {
+        localId: id,
+        foodName: '',
+        searchQuery: '',
+        gramsText: '100',
+        kcalText: '',
+        proteinText: '0',
+        fatText: '0',
+        carbsText: '0',
+        sourceType: FoodSource.MANUAL,
+        fromCache: false,
+        matchedDbName: null,
+        matchedCandidate: null,
+        isApprox: false,
+        isWeakMatch: false,
+        topSuggestions: [],
+        aiFallbackKcal: '0',
+        aiFallbackProtein: '0',
+        aiFallbackFat: '0',
+        aiFallbackCarbs: '0',
+      },
+    ]);
+    setErrorText(null);
+  };
+
+  const handleAddCandidateDraft = (chosen: FoodCandidate) => {
+    const id = nextLocalIdRef.current++;
+    setDrafts((prev) => [
+      ...(prev ?? []),
+      {
+        localId: id,
+        foodName: chosen.name,
+        searchQuery: chosen.name,
+        gramsText: formatNumber(chosen.lastGrams > 0 ? chosen.lastGrams : 100),
+        kcalText: formatNumber(chosen.kcalPer100g),
+        proteinText: formatNumber(chosen.proteinPer100g),
+        fatText: formatNumber(chosen.fatPer100g),
+        carbsText: formatNumber(chosen.carbsPer100g),
+        sourceType: chosen.sourceType,
+        fromCache: chosen.fromCache,
+        matchedDbName:
+          chosen.sourceType === FoodSource.USDA || chosen.sourceType === FoodSource.OPEN_FOOD_FACTS
+            ? chosen.name
+            : null,
+        matchedCandidate: chosen,
+        isApprox: false,
+        isWeakMatch: false,
+        topSuggestions: [],
+        aiFallbackKcal: '0',
+        aiFallbackProtein: '0',
+        aiFallbackFat: '0',
+        aiFallbackCarbs: '0',
+      },
+    ]);
+    setShowAddFromDbDialog(false);
+    setErrorText(null);
+  };
+
   const handleSaveAll = () => {
-    if (!drafts) return;
+    if (!drafts || drafts.length === 0) return;
     const validatedEntries: DiaryEntry[] = [];
     const usedCandidates: FoodCandidate[] = [];
 
@@ -247,7 +439,7 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
         fatPer100g: f,
         carbsPer100g: c,
         sourceType: d.sourceType,
-        isApprox: true,
+        isApprox: d.isApprox,
         createdAt: Date.now(),
         mealType: selectedMealType,
         dbProductName: d.matchedDbName ?? '',
@@ -304,7 +496,7 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
         <input
           ref={cameraInputRef}
           type="file"
-          accept="image/*"
+          accept={ACCEPTED_IMAGE_ACCEPT}
           capture="environment"
           style={{ display: 'none' }}
           onChange={handlePhotoSelected}
@@ -312,36 +504,60 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
         <input
           ref={galleryInputRef}
           type="file"
-          accept="image/*"
+          accept={ACCEPTED_IMAGE_ACCEPT}
           style={{ display: 'none' }}
           onChange={handlePhotoSelected}
         />
 
-        <div className="grid-2">
-          <button
-            type="button"
-            className="btn btn-outlined"
-            disabled={isAnalyzing}
-            onClick={() => cameraInputRef.current?.click()}
-          >
-            <IconCamera size={18} />
-            {t('ai_take_photo')}
-          </button>
-          <button
-            type="button"
-            className="btn btn-outlined"
-            disabled={isAnalyzing}
-            onClick={() => galleryInputRef.current?.click()}
-          >
-            {t('ai_pick_photo')}
-          </button>
+        {/* Drag-and-drop & clipboard paste zone */}
+        <div
+          className={`dropzone ${isDraggingOver ? 'dragging' : ''}`}
+          data-testid="ai-photo-dropzone"
+          onDragEnter={handleDragEnter}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+        >
+          <div className="text-xs muted" style={{ marginBottom: 8 }}>
+            {isDraggingOver ? t('ai_dropzone_active') : t('ai_dropzone_hint')}
+          </div>
+          <div className="chip-wrap" style={{ justifyContent: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-outlined"
+              disabled={isAnalyzing}
+              onClick={() => cameraInputRef.current?.click()}
+            >
+              <IconCamera size={18} />
+              {t('ai_take_photo')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-outlined"
+              disabled={isAnalyzing}
+              onClick={() => galleryInputRef.current?.click()}
+            >
+              {t('ai_pick_photo')}
+            </button>
+            {supportsClipboardButton && (
+              <button
+                type="button"
+                className="btn btn-outlined"
+                disabled={isAnalyzing}
+                onClick={() => void handlePasteButtonClick()}
+              >
+                {t('ai_paste_photo')}
+              </button>
+            )}
+          </div>
         </div>
 
         {photoFile && (
           <div className="surface-tonal stack-sm" style={{ padding: 10 }}>
             <div className="row-between">
-              <span className="text-primary text-sm" style={{ fontWeight: 600 }}>
+              <span className="text-primary text-sm truncate" style={{ fontWeight: 600 }}>
                 {t('ai_photo_attached')}
+                {photoFile.name ? ` · ${photoFile.name}` : ''}
               </span>
               <button
                 type="button"
@@ -396,7 +612,12 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
             >
               {t('ai_back_to_input')}
             </button>
-            <button type="button" className="btn btn-primary" onClick={handleSaveAll}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={drafts.length === 0}
+              onClick={handleSaveAll}
+            >
               {t('ai_btn_save_all', drafts.length)}
             </button>
           </>
@@ -415,6 +636,19 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
               {t(mealTypeLabelKey(meal))}
             </button>
           ))}
+        </div>
+
+        {/* Live total across all draft items */}
+        <div className="banner-info" data-testid="ai-review-total">
+          <div className="text-xs" style={{ fontWeight: 600 }}>
+            {t('ai_review_total', drafts.length)}
+          </div>
+          <div style={{ fontWeight: 700, marginTop: 2 }}>
+            {formatNumber(reviewTotals.kcal, 0)} {t('unit_kcal')} • {t('macro_protein_short')}{' '}
+            {formatNumber(reviewTotals.protein)} • {t('macro_fat_short')}{' '}
+            {formatNumber(reviewTotals.fat)} • {t('macro_carbs_short')}{' '}
+            {formatNumber(reviewTotals.carbs)}
+          </div>
         </div>
 
         {drafts.map((draft) => (
@@ -474,21 +708,31 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
             }}
             onSwapDb={() => setSwapTargetId(draft.localId)}
             onRemove={() => {
-              setDrafts((prev) => {
-                if (!prev) return null;
-                const next = prev.filter((it) => it.localId !== draft.localId);
-                return next.length === 0 ? null : next;
-              });
+              setDrafts((prev) => (prev ? prev.filter((it) => it.localId !== draft.localId) : null));
             }}
           />
         ))}
+
+        {/* Add additional products before saving */}
+        <div className="grid-2">
+          <button
+            type="button"
+            className="btn btn-outlined"
+            onClick={() => setShowAddFromDbDialog(true)}
+          >
+            {t('ai_btn_add_from_db')}
+          </button>
+          <button type="button" className="btn btn-outlined" onClick={handleAddManualDraft}>
+            {t('ai_btn_add_manual')}
+          </button>
+        </div>
 
         {errorText && <div className="field-error">{errorText}</div>}
       </Modal>
 
       {swapTargetId !== null && swapDraft && (
         <SwapDatabaseFoodDialog
-          initialQuery={swapDraft.searchQuery}
+          initialQuery={swapDraft.searchQuery || swapDraft.foodName}
           usdaApiKey={usdaApiKey}
           foodRepository={foodRepository}
           t={t}
@@ -508,7 +752,7 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
                           fromCache: chosen.fromCache,
                           matchedDbName: chosen.name,
                           matchedCandidate: chosen,
-                          isApprox: true,
+                          isApprox: it.isApprox,
                         }
                       : it,
                   )
@@ -516,6 +760,17 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
             );
             setSwapTargetId(null);
           }}
+        />
+      )}
+
+      {showAddFromDbDialog && (
+        <SwapDatabaseFoodDialog
+          initialQuery=""
+          usdaApiKey={usdaApiKey}
+          foodRepository={foodRepository}
+          t={t}
+          onDismiss={() => setShowAddFromDbDialog(false)}
+          onSelect={handleAddCandidateDraft}
         />
       )}
     </>
@@ -543,7 +798,7 @@ const AiEditableDraftCard: React.FC<{
     <div className="card-subtle stack-sm" style={{ padding: 10 }}>
       <div className="row-between">
         <div className="chip-wrap" style={{ gap: 4 }}>
-          <span className="tag tag-highlight">{t('badge_approx_short')}</span>
+          {draft.isApprox && <span className="tag tag-highlight">{t('badge_approx_short')}</span>}
           <span
             className={`tag ${
               draft.sourceType === FoodSource.AI_ESTIMATE ? 'tag-highlight' : 'tag-secondary'
@@ -565,13 +820,13 @@ const AiEditableDraftCard: React.FC<{
 
       {draft.matchedDbName ? (
         <div className="text-primary text-xs">{t('ai_db_matched', draft.matchedDbName)}</div>
-      ) : (
+      ) : draft.sourceType === FoodSource.AI_ESTIMATE ? (
         <div className="text-tertiary text-xs">
           {draft.isWeakMatch && draft.topSuggestions.length > 0
             ? t('ai_weak_match_note')
             : t('ai_not_in_db_note')}
         </div>
-      )}
+      ) : null}
 
       {draft.isWeakMatch && draft.topSuggestions.length > 0 && (
         <div className="chip-wrap" style={{ gap: 6 }}>

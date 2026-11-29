@@ -94,6 +94,21 @@ export const App: React.FC<AppProps> = ({
     document.documentElement.lang = language;
   }, [language]);
 
+  // Prevent accidental file drops outside dropzones from navigating away from the app.
+  useEffect(() => {
+    const preventFileOpen = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes('Files')) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('dragover', preventFileOpen);
+    window.addEventListener('drop', preventFileOpen);
+    return () => {
+      window.removeEventListener('dragover', preventFileOpen);
+      window.removeEventListener('drop', preventFileOpen);
+    };
+  }, []);
+
   const t = useMemo(() => createTranslator(language), [language]);
 
   const favoriteKeys = useMemo(
