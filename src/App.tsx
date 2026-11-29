@@ -1,9 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { IconDiary, IconFoods, IconSettings } from './components/Icons';
 import { Snackbar, type SnackbarMessage } from './components/Snackbar';
+import {
+  createBackup,
+  importBackup,
+  type DueBiteBackup,
+  type ImportMode,
+} from './data/backupService';
 import { AppDatabase } from './data/database';
 import { FoodRepository } from './data/foodRepository';
 import { SettingsStorage, type AppSettings } from './data/settingsStorage';
+import { AiFoodResolver } from './domain/aiFoodResolver';
 import { formatNumber, todayDateKey } from './domain/nutritionCalculator';
 import {
   FoodSource,
@@ -19,12 +26,15 @@ import { createTranslator, getSavedLanguage, saveLanguage } from './i18n/locale'
 import type { SupportedLanguage } from './i18n/strings';
 import { FoodSearchService } from './network/foodSearchService';
 import { GeminiFoodClient } from './network/geminiFoodClient';
-import { AiFoodResolver } from './domain/aiFoodResolver';
-import { DiaryScreen } from './ui/diary/DiaryScreen';
 import { AiFoodAnalyzeDialog } from './ui/diary/AiFoodDialog';
-import { BarcodeScannerModal } from './ui/diary/BarcodeScannerModal';
 import { BarcodeProductDialog, type BarcodeSavedPayload } from './ui/diary/BarcodeProductDialog';
+import { DiaryScreen } from './ui/diary/DiaryScreen';
 import { FoodsScreen } from './ui/foods/FoodsScreen';
+import { SettingsScreen } from './ui/settings/SettingsScreen';
+
+const BarcodeScannerModal = lazy(() =>
+  import('./ui/diary/BarcodeScannerModal').then((m) => ({ default: m.BarcodeScannerModal })),
+);
 
 type TabKey = 'diary' | 'foods' | 'settings';
 
@@ -34,7 +44,11 @@ export interface AppProps {
   geminiClient?: GeminiFoodClient;
 }
 
-export const App: React.FC<AppProps> = ({ database, foodSearchService, geminiClient: injectedGemini }) => {
+export const App: React.FC<AppProps> = ({
+  database,
+  foodSearchService,
+  geminiClient: injectedGemini,
+}) => {
   const db = useMemo(() => database ?? new AppDatabase(), [database]);
   const searchService = useMemo(
     () => foodSearchService ?? new FoodSearchService(),
@@ -271,13 +285,61 @@ export const App: React.FC<AppProps> = ({ database, foodSearchService, geminiCli
     [db, foodRepository, refreshDiary, refreshLibraries, selectedDateKey, showSnackbar, t],
   );
 
-  const handleLanguageChange = useCallback(
-    (next: SupportedLanguage) => {
-      setLanguage(next);
-      saveLanguage(next);
-      showSnackbar(createTranslator(next)('snackbar_settings_saved'));
+  const handleLanguageChange = useCallback((next: SupportedLanguage) => {
+    setLanguage(next);
+    saveLanguage(next);
+  }, []);
+
+  const handleSaveSettings = useCallback(
+    (params: {
+      dailyGoal: number;
+      geminiKey: string;
+      geminiModel: string;
+      usdaKey: string;
+    }) => {
+      const saved = SettingsStorage.saveAll({
+        dailyKcalGoal: params.dailyGoal,
+        geminiApiKey: params.geminiKey,
+        geminiModel: params.geminiModel,
+        usdaApiKey: params.usdaKey,
+      });
+      setSettings(saved);
+      showSnackbar(t('snackbar_settings_saved'));
     },
-    [showSnackbar],
+    [showSnackbar, t],
+  );
+
+  const handleExportBackup = useCallback(async () => {
+    const backup = await createBackup(db, {
+      dailyKcalGoal: settings.dailyKcalGoal,
+      language,
+    });
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `duebite-backup-${todayDateKey()}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    showSnackbar(t('snackbar_export_ok'));
+  }, [db, language, settings.dailyKcalGoal, showSnackbar, t]);
+
+  const handleImportBackup = useCallback(
+    async (backup: DueBiteBackup, mode: ImportMode) => {
+      await importBackup(db, backup, mode);
+      SettingsStorage.setDailyKcalGoal(backup.settings.dailyKcalGoal);
+      setSettings((prev) => ({
+        ...prev,
+        dailyKcalGoal: backup.settings.dailyKcalGoal,
+      }));
+      setLanguage(backup.settings.language);
+      saveLanguage(backup.settings.language);
+      await Promise.all([refreshDiary(selectedDateKey), refreshLibraries()]);
+      showSnackbar(createTranslator(backup.settings.language)('snackbar_import_ok'));
+    },
+    [db, refreshDiary, refreshLibraries, selectedDateKey, showSnackbar],
   );
 
   const handleOpenAiAnalyze = useCallback((mealType: MealTypeValue) => {
@@ -396,32 +458,21 @@ export const App: React.FC<AppProps> = ({ database, foodSearchService, geminiCli
         )}
 
         {selectedTab === 'settings' && (
-          <div className="card stack" style={{ padding: 16 }}>
-            <div style={{ fontWeight: 600 }}>{t('settings_language_title')}</div>
-            <div className="chip-row">
-              {(['en', 'ru', 'tr'] as const).map((lang) => (
-                <button
-                  key={lang}
-                  type="button"
-                  className={`chip ${language === lang ? 'selected' : ''}`}
-                  onClick={() => handleLanguageChange(lang)}
-                >
-                  {t(`lang_${lang}`)}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="btn btn-outlined"
-              onClick={() => {
-                const updated = SettingsStorage.saveAll(settings);
-                setSettings(updated);
-                showSnackbar(t('snackbar_settings_saved'));
-              }}
-            >
-              {t('btn_save_settings')}
-            </button>
-          </div>
+          <SettingsScreen
+            currentLanguage={language}
+            initialDailyGoal={settings.dailyKcalGoal}
+            initialGeminiKey={settings.geminiApiKey}
+            initialGeminiModel={settings.geminiModel}
+            initialUsdaKey={settings.usdaApiKey}
+            t={t}
+            onLanguageSelected={handleLanguageChange}
+            onTestGeminiConnection={(apiKey, model, signal) =>
+              geminiClient.testConnection({ apiKey, modelName: model, signal })
+            }
+            onSaveSettings={handleSaveSettings}
+            onExportBackup={handleExportBackup}
+            onImportBackup={handleImportBackup}
+          />
         )}
       </main>
 
@@ -445,17 +496,19 @@ export const App: React.FC<AppProps> = ({ database, foodSearchService, geminiCli
       )}
 
       {showBarcodeScanner && (
-        <BarcodeScannerModal
-          t={t}
-          onDismiss={() => {
-            setShowBarcodeScanner(false);
-            showSnackbar(t('barcode_cancelled'));
-          }}
-          onDetected={(code) => {
-            setShowBarcodeScanner(false);
-            setActiveBarcode(code);
-          }}
-        />
+        <Suspense fallback={null}>
+          <BarcodeScannerModal
+            t={t}
+            onDismiss={() => {
+              setShowBarcodeScanner(false);
+              showSnackbar(t('barcode_cancelled'));
+            }}
+            onDetected={(code) => {
+              setShowBarcodeScanner(false);
+              setActiveBarcode(code);
+            }}
+          />
+        </Suspense>
       )}
 
       {activeBarcode && (
