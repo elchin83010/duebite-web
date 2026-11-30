@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  IconActivity,
   IconAdd,
   IconAi,
   IconBarcode,
@@ -12,6 +13,7 @@ import {
 } from '../../components/Icons';
 import { Modal } from '../../components/Modal';
 import type { FoodRepository } from '../../data/foodRepository';
+import { effectiveKcalGoal, totalBurnedKcal } from '../../domain/activityCalculator';
 import { calculateDishPer100g, dishToFoodCandidate } from '../../domain/dishCalculator';
 import {
   calculateDayTotals,
@@ -20,17 +22,18 @@ import {
   formatDateDisplay,
   formatNumber,
   parseNonNegativeDouble,
-  parsePositiveDouble,
   shiftDateKey,
   todayDateKey,
 } from '../../domain/nutritionCalculator';
 import {
   ALL_MEAL_TYPES,
   FoodSource,
+  activityTypeLabelKey,
   defaultMealTypeForNow,
   foodSourceLabelKey,
   mealTypeLabelKey,
   normalizeMealType,
+  type ActivityEntry,
   type CustomDish,
   type CustomFood,
   type DiaryEntry,
@@ -40,7 +43,13 @@ import {
 import type { Translator } from '../../i18n/locale';
 import type { SupportedLanguage } from '../../i18n/strings';
 import { SwapDatabaseFoodDialog } from '../SwapDatabaseFoodDialog';
+import { ActivityDialog, type ActivitySavedPayload } from './ActivityDialog';
 import { CopyMealsModal, type CopyModalMode } from './CopyMealsModal';
+import {
+  PortionAmountInput,
+  resolvePortionAmount,
+  type ResolvedPortionAmount,
+} from './PortionAmountInput';
 
 interface EntryDraft {
   foodName: string;
@@ -55,6 +64,9 @@ interface EntryDraft {
   dbProductName: string;
   cacheKey: string;
   barcode: string;
+  portionName: string;
+  portionGrams: number | null;
+  portionCount: number | null;
 }
 
 interface QuickLogDraft {
@@ -69,6 +81,9 @@ interface QuickLogDraft {
   sourceType: string;
   initialGrams: number;
   initialMealType: MealTypeValue;
+  portionName: string;
+  portionGrams: number | null;
+  hasDbPortion?: boolean;
 }
 
 function emptyDraft(sourceType: string, mealType: MealTypeValue): EntryDraft {
@@ -85,6 +100,9 @@ function emptyDraft(sourceType: string, mealType: MealTypeValue): EntryDraft {
     dbProductName: '',
     cacheKey: '',
     barcode: '',
+    portionName: '',
+    portionGrams: null,
+    portionCount: null,
   };
 }
 
@@ -92,12 +110,15 @@ export interface DiaryScreenProps {
   selectedDateKey: string;
   onDateChange: (dateKey: string) => void;
   entries: DiaryEntry[];
+  activities: ActivityEntry[];
   customFoods: CustomFood[];
   customDishes: CustomDish[];
   recentFoods: FoodHistory[];
   favoriteFoods: FoodHistory[];
   dailyKcalGoal: number;
   dailyProteinGoalG: number | null;
+  addActivityToGoal: boolean;
+  latestWeightKg: number | null;
   foodRepository: FoodRepository;
   usdaApiKey: string;
   language: SupportedLanguage;
@@ -106,6 +127,9 @@ export interface DiaryScreenProps {
   onUpdateEntry: (entry: DiaryEntry) => void;
   onDeleteEntry: (entry: DiaryEntry) => void;
   onRepeatEntry: (entry: DiaryEntry) => void;
+  onInsertActivity: (entry: ActivityEntry) => void;
+  onUpdateActivity: (entry: ActivityEntry) => void;
+  onDeleteActivity: (entry: ActivityEntry) => void;
   onToggleHistoryFavorite: (history: FoodHistory) => void;
   onOpenAiAnalyze: (mealType: MealTypeValue) => void;
   onOpenBarcodeScan: (mealType: MealTypeValue) => void;
@@ -117,12 +141,15 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
   selectedDateKey,
   onDateChange,
   entries,
+  activities,
   customFoods,
   customDishes,
   recentFoods,
   favoriteFoods,
   dailyKcalGoal,
   dailyProteinGoalG,
+  addActivityToGoal,
+  latestWeightKg,
   foodRepository,
   usdaApiKey,
   language,
@@ -131,6 +158,9 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
   onUpdateEntry,
   onDeleteEntry,
   onRepeatEntry,
+  onInsertActivity,
+  onUpdateActivity,
+  onDeleteActivity,
   onToggleHistoryFavorite,
   onOpenAiAnalyze,
   onOpenBarcodeScan,
@@ -151,8 +181,15 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
   const [creatingEntryDraft, setCreatingEntryDraft] = useState<EntryDraft | null>(null);
   const [quickLogItem, setQuickLogItem] = useState<QuickLogDraft | null>(null);
   const [copyModalMode, setCopyModalMode] = useState<CopyModalMode | null>(null);
+  const [showAddActivityDialog, setShowAddActivityDialog] = useState(false);
+  const [editingActivity, setEditingActivity] = useState<ActivityEntry | null>(null);
 
   const totals = useMemo(() => calculateDayTotals(entries), [entries]);
+  const burnedKcal = useMemo(() => totalBurnedKcal(activities), [activities]);
+  const effectiveGoal = useMemo(
+    () => effectiveKcalGoal(dailyKcalGoal, burnedKcal, addActivityToGoal),
+    [dailyKcalGoal, burnedKcal, addActivityToGoal],
+  );
 
   const groupedMeals = useMemo(() => {
     const byMeal = new Map<MealTypeValue, DiaryEntry[]>();
@@ -193,12 +230,13 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
         : dateDisplay;
 
   const progressPct =
-    dailyKcalGoal > 0 ? Math.min(100, Math.max(0, (totals.kcal / dailyKcalGoal) * 100)) : 0;
+    effectiveGoal > 0 ? Math.min(100, Math.max(0, (totals.kcal / effectiveGoal) * 100)) : 0;
   const hasProteinGoal = dailyProteinGoalG !== null && dailyProteinGoalG > 0;
   const proteinProgressPct = hasProteinGoal
     ? Math.min(100, Math.max(0, (totals.protein / dailyProteinGoalG) * 100))
     : 0;
   const proteinDiff = hasProteinGoal ? dailyProteinGoalG - totals.protein : 0;
+  const pieceUnit = t('unit_pieces_short');
 
   return (
     <div className="stack">
@@ -245,22 +283,37 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
 
       {/* Daily Totals Card */}
       <section className="card-primary stack" style={{ padding: 14 }}>
-        <div>
-          <div className="text-sm" style={{ opacity: 0.9, fontWeight: 500 }}>
-            {t('diary_total_title')}
+        <div className="row-between" style={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
+          <div>
+            <div className="text-sm" style={{ opacity: 0.9, fontWeight: 500 }}>
+              {t('diary_total_title')}
+            </div>
+            <div style={{ fontSize: '1.75rem', fontWeight: 700, lineHeight: 1.2 }}>
+              {formatNumber(totals.kcal, 0)} {t('unit_kcal')}
+            </div>
           </div>
-          <div style={{ fontSize: '1.75rem', fontWeight: 700, lineHeight: 1.2 }}>
-            {formatNumber(totals.kcal, 0)} {t('unit_kcal')}
-          </div>
+          {burnedKcal > 0 && (
+            <div className="text-xs" style={{ fontWeight: 600, opacity: 0.92 }}>
+              {t('diary_burned_label', formatNumber(burnedKcal, 0))}
+            </div>
+          )}
         </div>
 
-        {dailyKcalGoal > 0 && (
+        {effectiveGoal > 0 && (
           <div className="stack-sm" style={{ gap: 4 }}>
             <div className="progress-track">
               <div className="progress-fill" style={{ width: `${progressPct}%` }} />
             </div>
             <div className="text-xs" style={{ opacity: 0.88 }}>
-              {t('diary_goal_progress', formatNumber(totals.kcal, 0), String(dailyKcalGoal))}
+              {addActivityToGoal && burnedKcal > 0
+                ? t(
+                    'diary_goal_progress_with_activity',
+                    formatNumber(totals.kcal, 0),
+                    String(effectiveGoal),
+                    String(dailyKcalGoal),
+                    formatNumber(burnedKcal, 0),
+                  )
+                : t('diary_goal_progress', formatNumber(totals.kcal, 0), String(effectiveGoal))}
             </div>
           </div>
         )}
@@ -317,6 +370,75 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
         </div>
       </section>
 
+      {/* Activity Card (directly below Daily Totals Card) */}
+      <section className="card stack-sm activity-card" style={{ padding: 14 }} data-testid="diary-activity-card">
+        <div className="row-between" style={{ flexWrap: 'wrap' }}>
+          <div className="row" style={{ gap: 6 }}>
+            <IconActivity size={18} className="text-primary" />
+            <h2 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 700 }}>
+              {t('diary_activities_title')}
+            </h2>
+          </div>
+          <span className="text-xs text-primary" style={{ fontWeight: 600 }}>
+            {t('diary_burned_label', formatNumber(burnedKcal, 0))}
+          </span>
+        </div>
+
+        {activities.length === 0 ? (
+          <div className="muted text-xs">{t('diary_activities_empty')}</div>
+        ) : (
+          <div className="stack-sm">
+            {activities.map((act) => (
+              <div
+                key={act.id ?? `${act.activityType}_${act.createdAt}`}
+                className="activity-entry-row"
+                role="button"
+                tabIndex={0}
+                onClick={() => setEditingActivity(act)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setEditingActivity(act);
+                  }
+                }}
+              >
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>
+                    {t(activityTypeLabelKey(act.activityType))}
+                  </div>
+                  <div className="muted text-xs">
+                    {t('activity_duration_short', act.durationMinutes)}
+                  </div>
+                </div>
+                <div style={{ fontWeight: 700, fontSize: '0.92rem', whiteSpace: 'nowrap' }}>
+                  -{formatNumber(act.kcalBurned, 0)} {t('unit_kcal')}
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn icon-btn-48"
+                  aria-label={t('cd_delete')}
+                  title={t('cd_delete')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteActivity(act);
+                  }}
+                >
+                  <IconDelete size={18} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <button
+          type="button"
+          className="btn btn-tonal btn-full activity-add-btn"
+          onClick={() => setShowAddActivityDialog(true)}
+        >
+          {t('activity_btn_add_prominent')}
+        </button>
+      </section>
+
       {/* Diary Entries Table or Empty State */}
       {entries.length === 0 ? (
         <div className="card-subtle stack" style={{ padding: 24, textAlign: 'center', alignItems: 'center' }}>
@@ -340,15 +462,12 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
         </div>
       ) : (
         <section style={{ borderRadius: 12, overflow: 'hidden', boxShadow: 'var(--md-shadow-1)' }}>
-          <div className="diary-table-grid diary-table-header">
-            <div>
-              {t('diary_col_food')} / {t('diary_col_grams')}
-            </div>
+          <div className="diary-metrics-grid diary-table-header">
             <div className="num-col">{t('macro_kcal_short')}</div>
             <div className="num-col">{t('macro_protein_short')}</div>
             <div className="num-col">{t('macro_fat_short')}</div>
             <div className="num-col">{t('macro_carbs_short')}</div>
-            <div />
+            <div className="diary-actions-spacer" />
           </div>
 
           {groupedMeals.map(({ meal, list }) => {
@@ -391,10 +510,19 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
                     entry.dbProductName.trim().length > 0 &&
                     entry.dbProductName.trim().toLowerCase() !==
                       entry.foodName.trim().toLowerCase();
+                  const amountLabel =
+                    entry.portionCount && entry.portionCount > 0 && entry.portionGrams && entry.portionGrams > 0
+                      ? t(
+                          'portion_diary_display',
+                          formatNumber(entry.portionCount),
+                          pieceUnit,
+                          formatNumber(entry.grams),
+                        )
+                      : `${formatNumber(entry.grams)} ${t('unit_grams')}`;
                   return (
                     <div
                       key={entry.id ?? `${entry.foodName}_${entry.createdAt}`}
-                      className="diary-table-grid diary-row"
+                      className="diary-row diary-row-v2"
                       role="button"
                       tabIndex={0}
                       onClick={() => setEditingEntry(entry)}
@@ -405,62 +533,58 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
                         }
                       }}
                     >
-                      <div style={{ minWidth: 0 }}>
-                        <div
-                          style={{
-                            fontWeight: 500,
-                            fontSize: '0.92rem',
-                            wordBreak: 'break-word',
-                          }}
-                        >
-                          {entry.foodName}
-                        </div>
+                      {/* Top section: name, optional DB match, amount + non-wrapping [source][≈] */}
+                      <div className="diary-row-top">
+                        <div className="diary-row-name">{entry.foodName}</div>
                         {showDbName && (
                           <div className="text-primary text-xs truncate">
                             {t('entry_db_name_label', entry.dbProductName)}
                           </div>
                         )}
-                        <div className="chip-wrap" style={{ gap: 4, marginTop: 3 }}>
-                          <span className="muted text-xs">
-                            {formatNumber(entry.grams)} {t('unit_grams')}
+                        <div className="diary-row-meta">
+                          <span className="muted text-xs">{amountLabel}</span>
+                          <span className="diary-source-badge-group">
+                            <span className="tag">{t(foodSourceLabelKey(entry.sourceType))}</span>
+                            {entry.isApprox && (
+                              <span className="tag tag-highlight">{t('badge_approx_short')}</span>
+                            )}
                           </span>
-                          <span className="tag">{t(foodSourceLabelKey(entry.sourceType))}</span>
-                          {entry.isApprox && (
-                            <span className="tag tag-highlight">{t('badge_approx_short')}</span>
-                          )}
                         </div>
                       </div>
 
-                      <div className="num-col" style={{ fontWeight: 600, fontSize: '0.92rem' }}>
-                        {formatNumber(macros.kcal, 0)}
-                      </div>
-                      <div className="num-col text-xs">{formatNumber(macros.protein)}</div>
-                      <div className="num-col text-xs">{formatNumber(macros.fat)}</div>
-                      <div className="num-col text-xs">{formatNumber(macros.carbs)}</div>
+                      {/* Bottom section: kcal | P | F | C | divider | Repeat (48px) + Delete (48px) */}
+                      <div className="diary-metrics-grid diary-row-bottom">
+                        <div className="num-col" style={{ fontWeight: 600, fontSize: '0.94rem' }}>
+                          {formatNumber(macros.kcal, 0)}
+                        </div>
+                        <div className="num-col text-xs">{formatNumber(macros.protein)}</div>
+                        <div className="num-col text-xs">{formatNumber(macros.fat)}</div>
+                        <div className="num-col text-xs">{formatNumber(macros.carbs)}</div>
 
-                      <div
-                        className="row"
-                        style={{ gap: 0, justifyContent: 'flex-end' }}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          className="icon-btn icon-btn-sm text-primary"
-                          aria-label={t('action_repeat')}
-                          title={t('action_repeat')}
-                          onClick={() => onRepeatEntry(entry)}
+                        <div
+                          className="diary-row-actions"
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <IconRepeat size={16} />
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn icon-btn-sm"
-                          aria-label={t('cd_delete')}
-                          title={t('cd_delete')}
-                          onClick={() => onDeleteEntry(entry)}
-                        >
-                          <IconDelete size={16} />
-                        </button>
+                          <span className="diary-actions-divider" aria-hidden="true" />
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn-48 text-primary"
+                            aria-label={t('action_repeat')}
+                            title={t('action_repeat')}
+                            onClick={() => onRepeatEntry(entry)}
+                          >
+                            <IconRepeat size={20} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn-48"
+                            aria-label={t('cd_delete')}
+                            title={t('cd_delete')}
+                            onClick={() => onDeleteEntry(entry)}
+                          >
+                            <IconDelete size={20} />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -469,13 +593,12 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
             );
           })}
 
-          <div className="diary-table-grid diary-table-footer">
-            <div>{t('diary_table_total')}</div>
+          <div className="diary-metrics-grid diary-table-footer">
             <div className="num-col">{formatNumber(totals.kcal, 0)}</div>
             <div className="num-col text-sm">{formatNumber(totals.protein)}</div>
             <div className="num-col text-sm">{formatNumber(totals.fat)}</div>
             <div className="num-col text-sm">{formatNumber(totals.carbs)}</div>
-            <div />
+            <div className="diary-footer-label">{t('diary_table_total')}</div>
           </div>
         </section>
       )}
@@ -609,6 +732,17 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
             </button>
             <button
               type="button"
+              className="btn btn-tonal"
+              onClick={() => {
+                setShowAddDialog(false);
+                setShowAddActivityDialog(true);
+              }}
+            >
+              <IconActivity size={16} />
+              {t('action_add_activity')}
+            </button>
+            <button
+              type="button"
               className="btn btn-outlined"
               onClick={() => {
                 setShowAddDialog(false);
@@ -673,6 +807,8 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
                         sourceType: item.sourceType,
                         initialGrams: item.lastGrams > 0 ? item.lastGrams : 100,
                         initialMealType: activeMealForAdd,
+                        portionName: item.portionName ?? '',
+                        portionGrams: item.portionGrams ?? null,
                       });
                     }}
                   />
@@ -706,6 +842,8 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
                         sourceType: item.sourceType,
                         initialGrams: item.lastGrams > 0 ? item.lastGrams : 100,
                         initialMealType: activeMealForAdd,
+                        portionName: item.portionName ?? '',
+                        portionGrams: item.portionGrams ?? null,
                       });
                     }}
                   />
@@ -743,6 +881,13 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
               sourceType: chosen.sourceType,
               initialGrams: chosen.lastGrams > 0 ? chosen.lastGrams : 100,
               initialMealType: activeMealForAdd,
+              portionName: chosen.portionName ?? '',
+              portionGrams: chosen.portionGrams ?? null,
+              hasDbPortion:
+                !chosen.fromCache &&
+                Boolean(chosen.portionGrams && chosen.portionGrams > 0) &&
+                (chosen.sourceType === FoodSource.USDA ||
+                  chosen.sourceType === FoodSource.OPEN_FOOD_FACTS),
             });
           }}
         />
@@ -790,6 +935,8 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
                     sourceType: FoodSource.CUSTOM,
                     initialGrams: food.lastGrams > 0 ? food.lastGrams : 100,
                     initialMealType: activeMealForAdd,
+                    portionName: food.portionName ?? '',
+                    portionGrams: food.portionGrams ?? null,
                   });
                 }}
               >
@@ -854,6 +1001,8 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
                       sourceType: FoodSource.CUSTOM,
                       initialGrams: cand.lastGrams,
                       initialMealType: activeMealForAdd,
+                      portionName: '',
+                      portionGrams: null,
                     });
                   }}
                 >
@@ -880,12 +1029,12 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
           draft={quickLogItem}
           t={t}
           onDismiss={() => setQuickLogItem(null)}
-          onConfirm={(grams, mealType) => {
+          onConfirm={(resolved, mealType) => {
             onInsertEntry(
               {
                 dateKey: selectedDateKey,
                 foodName: quickLogItem.foodName,
-                grams,
+                grams: resolved.grams,
                 kcalPer100g: quickLogItem.kcalPer100g,
                 proteinPer100g: quickLogItem.proteinPer100g,
                 fatPer100g: quickLogItem.fatPer100g,
@@ -896,6 +1045,9 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
                 mealType,
                 dbProductName: quickLogItem.dbProductName,
                 barcode: quickLogItem.barcode,
+                portionName: resolved.portionName,
+                portionGrams: resolved.portionGrams,
+                portionCount: resolved.portionCount,
               },
               quickLogItem.cacheKey,
             );
@@ -929,6 +1081,9 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
                 mealType: saved.mealType,
                 dbProductName: saved.dbProductName,
                 barcode: saved.barcode,
+                portionName: saved.portionName,
+                portionGrams: saved.portionGrams,
+                portionCount: saved.portionCount,
               },
               saved.cacheKey,
             );
@@ -954,6 +1109,9 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
             dbProductName: editingEntry.dbProductName,
             cacheKey: '',
             barcode: editingEntry.barcode,
+            portionName: editingEntry.portionName ?? '',
+            portionGrams: editingEntry.portionGrams ?? null,
+            portionCount: editingEntry.portionCount ?? null,
           }}
           foodRepository={foodRepository}
           usdaApiKey={usdaApiKey}
@@ -981,11 +1139,60 @@ export const DiaryScreen: React.FC<DiaryScreenProps> = ({
               mealType: saved.mealType,
               dbProductName: saved.dbProductName,
               barcode: saved.barcode,
+              portionName: saved.portionName,
+              portionGrams: saved.portionGrams,
+              portionCount: saved.portionCount,
             });
             setEditingEntry(null);
           }}
         />
       )}
+
+      {/* Add Activity Dialog */}
+      {showAddActivityDialog && (
+        <ActivityDialog
+          initialEntry={null}
+          latestWeightKg={latestWeightKg}
+          t={t}
+          onDismiss={() => setShowAddActivityDialog(false)}
+          onSave={(payload: ActivitySavedPayload) => {
+            onInsertActivity({
+              dateKey: selectedDateKey,
+              activityType: payload.activityType,
+              durationMinutes: payload.durationMinutes,
+              kcalBurned: payload.kcalBurned,
+              isApprox: payload.isApprox,
+              createdAt: Date.now(),
+            });
+            setShowAddActivityDialog(false);
+          }}
+        />
+      )}
+
+      {/* Edit Activity Dialog */}
+      {editingActivity && (
+        <ActivityDialog
+          initialEntry={editingActivity}
+          latestWeightKg={latestWeightKg}
+          t={t}
+          onDismiss={() => setEditingActivity(null)}
+          onSave={(payload: ActivitySavedPayload) => {
+            onUpdateActivity({
+              ...editingActivity,
+              activityType: payload.activityType,
+              durationMinutes: payload.durationMinutes,
+              kcalBurned: payload.kcalBurned,
+              isApprox: payload.isApprox,
+            });
+            setEditingActivity(null);
+          }}
+          onDelete={() => {
+            onDeleteActivity(editingActivity);
+            setEditingActivity(null);
+          }}
+        />
+      )}
+
       {/* Copy Meals / Same as Yesterday Modal */}
       {copyModalMode && (
         <CopyMealsModal
@@ -1050,13 +1257,26 @@ const QuickGramsLogDialog: React.FC<{
   draft: QuickLogDraft;
   t: Translator;
   onDismiss: () => void;
-  onConfirm: (grams: number, mealType: MealTypeValue) => void;
+  onConfirm: (resolved: ResolvedPortionAmount, mealType: MealTypeValue) => void;
 }> = ({ draft, t, onDismiss, onConfirm }) => {
+  const hasInitialPortion = Boolean(draft.portionGrams && draft.portionGrams > 0);
+  const [usePortionMode, setUsePortionMode] = useState(false);
   const [gramsText, setGramsText] = useState(formatNumber(draft.initialGrams));
+  const [portionCountText, setPortionCountText] = useState('1');
+  const [portionGramsText, setPortionGramsText] = useState(
+    hasInitialPortion && draft.portionGrams ? formatNumber(draft.portionGrams) : '',
+  );
   const [mealType, setMealType] = useState<MealTypeValue>(normalizeMealType(draft.initialMealType));
   const [errorText, setErrorText] = useState<string | null>(null);
 
-  const parsedGrams = parsePositiveDouble(gramsText) ?? 0;
+  const resolved = resolvePortionAmount({
+    usePortionMode,
+    gramsText,
+    portionCountText,
+    portionGramsText,
+    preservedPortionName: draft.portionName,
+  });
+  const parsedGrams = resolved?.grams ?? 0;
   const preview = calculateMacros(
     parsedGrams,
     draft.kcalPer100g,
@@ -1066,11 +1286,10 @@ const QuickGramsLogDialog: React.FC<{
   );
 
   const handleConfirm = () => {
-    const g = parsePositiveDouble(gramsText);
-    if (g === null) {
-      setErrorText(t('error_invalid_numbers'));
+    if (!resolved) {
+      setErrorText(usePortionMode ? t('portion_error_invalid') : t('error_invalid_numbers'));
     } else {
-      onConfirm(g, mealType);
+      onConfirm(resolved, mealType);
     }
   };
 
@@ -1109,22 +1328,32 @@ const QuickGramsLogDialog: React.FC<{
           </div>
         )}
 
-      <label className="field">
-        <span className="field-label">{t('label_grams_required')}</span>
-        <div className="field-input-wrap">
-          <input
-            type="text"
-            inputMode="decimal"
-            className="field-input"
-            value={gramsText}
-            onChange={(e) => {
-              setGramsText(e.target.value);
-              setErrorText(null);
-            }}
-            autoFocus
-          />
-        </div>
-      </label>
+      <PortionAmountInput
+        usePortionMode={usePortionMode}
+        onUsePortionModeChange={(next) => {
+          setUsePortionMode(next);
+          setErrorText(null);
+        }}
+        gramsText={gramsText}
+        onGramsTextChange={(next) => {
+          setGramsText(next);
+          setErrorText(null);
+        }}
+        portionCountText={portionCountText}
+        onPortionCountTextChange={(next) => {
+          setPortionCountText(next);
+          setErrorText(null);
+        }}
+        portionGramsText={portionGramsText}
+        onPortionGramsTextChange={(next) => {
+          setPortionGramsText(next);
+          setErrorText(null);
+        }}
+        hadInitialPortion={hasInitialPortion}
+        hasDbPortion={Boolean(draft.hasDbPortion)}
+        autoFocusGrams
+        t={t}
+      />
 
       <div className="banner-info">
         <div className="text-xs" style={{ fontWeight: 600 }}>
@@ -1155,6 +1384,9 @@ interface SavedEntryPayload {
   dbProductName: string;
   cacheKey: string;
   barcode: string;
+  portionName: string;
+  portionGrams: number | null;
+  portionCount: number | null;
 }
 
 const EntryEditDialog: React.FC<{
@@ -1178,8 +1410,25 @@ const EntryEditDialog: React.FC<{
   onDelete,
   onSave,
 }) => {
+  const hasInitialPortion = Boolean(initialDraft.portionGrams && initialDraft.portionGrams > 0);
+  const startInPortionMode = Boolean(
+    hasInitialPortion && initialDraft.portionCount && initialDraft.portionCount > 0,
+  );
+
   const [name, setName] = useState(initialDraft.foodName);
+  const [usePortionMode, setUsePortionMode] = useState(startInPortionMode);
   const [gramsText, setGramsText] = useState(initialDraft.grams);
+  const [portionCountText, setPortionCountText] = useState(
+    initialDraft.portionCount && initialDraft.portionCount > 0
+      ? formatNumber(initialDraft.portionCount)
+      : '1',
+  );
+  const [portionGramsText, setPortionGramsText] = useState(
+    hasInitialPortion && initialDraft.portionGrams ? formatNumber(initialDraft.portionGrams) : '',
+  );
+  const [preservedPortionName, setPreservedPortionName] = useState(initialDraft.portionName);
+  const [hasDbPortion, setHasDbPortion] = useState(false);
+
   const [kcalText, setKcalText] = useState(initialDraft.kcalPer100g);
   const [proteinText, setProteinText] = useState(initialDraft.proteinPer100g);
   const [fatText, setFatText] = useState(initialDraft.fatPer100g);
@@ -1193,7 +1442,14 @@ const EntryEditDialog: React.FC<{
   const [showReplaceDialog, setShowReplaceDialog] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
 
-  const parsedGrams = parsePositiveDouble(gramsText) ?? 0;
+  const resolvedAmount = resolvePortionAmount({
+    usePortionMode,
+    gramsText,
+    portionCountText,
+    portionGramsText,
+    preservedPortionName,
+  });
+  const parsedGrams = resolvedAmount?.grams ?? 0;
   const previewTotals = calculateMacros(
     parsedGrams,
     parseNonNegativeDouble(kcalText) ?? 0,
@@ -1204,18 +1460,21 @@ const EntryEditDialog: React.FC<{
 
   const handleSave = () => {
     const trimmedName = name.trim();
-    const g = parsePositiveDouble(gramsText);
     const k = parseNonNegativeDouble(kcalText);
     const p = proteinText.trim() === '' ? 0 : parseNonNegativeDouble(proteinText);
     const f = fatText.trim() === '' ? 0 : parseNonNegativeDouble(fatText);
     const c = carbsText.trim() === '' ? 0 : parseNonNegativeDouble(carbsText);
-    if (!trimmedName || g === null || k === null || p === null || f === null || c === null) {
+    if (!resolvedAmount) {
+      setErrorText(usePortionMode ? t('portion_error_invalid') : t('error_invalid_numbers'));
+      return;
+    }
+    if (!trimmedName || k === null || p === null || f === null || c === null) {
       setErrorText(t('error_invalid_numbers'));
       return;
     }
     onSave({
       name: trimmedName,
-      grams: g,
+      grams: resolvedAmount.grams,
       kcal: k,
       protein: p,
       fat: f,
@@ -1226,6 +1485,9 @@ const EntryEditDialog: React.FC<{
       dbProductName,
       cacheKey,
       barcode,
+      portionName: resolvedAmount.portionName,
+      portionGrams: resolvedAmount.portionGrams,
+      portionCount: resolvedAmount.portionCount,
     });
   };
 
@@ -1285,21 +1547,31 @@ const EntryEditDialog: React.FC<{
           {t('action_replace_product')}
         </button>
 
-        <label className="field">
-          <span className="field-label">{t('label_grams_required')}</span>
-          <div className="field-input-wrap">
-            <input
-              type="text"
-              inputMode="decimal"
-              className="field-input"
-              value={gramsText}
-              onChange={(e) => {
-                setGramsText(e.target.value);
-                setErrorText(null);
-              }}
-            />
-          </div>
-        </label>
+        <PortionAmountInput
+          usePortionMode={usePortionMode}
+          onUsePortionModeChange={(next) => {
+            setUsePortionMode(next);
+            setErrorText(null);
+          }}
+          gramsText={gramsText}
+          onGramsTextChange={(next) => {
+            setGramsText(next);
+            setErrorText(null);
+          }}
+          portionCountText={portionCountText}
+          onPortionCountTextChange={(next) => {
+            setPortionCountText(next);
+            setErrorText(null);
+          }}
+          portionGramsText={portionGramsText}
+          onPortionGramsTextChange={(next) => {
+            setPortionGramsText(next);
+            setErrorText(null);
+          }}
+          hadInitialPortion={hasInitialPortion}
+          hasDbPortion={hasDbPortion}
+          t={t}
+        />
 
         <label className="field">
           <span className="field-label">{t('label_kcal_100g_required')}</span>
@@ -1425,6 +1697,15 @@ const EntryEditDialog: React.FC<{
             );
             setCacheKey(chosen.cacheKey);
             setBarcode(chosen.barcode);
+            if (chosen.portionGrams && chosen.portionGrams > 0) {
+              setPortionGramsText(formatNumber(chosen.portionGrams));
+              setPreservedPortionName(chosen.portionName ?? '');
+              setHasDbPortion(
+                !chosen.fromCache &&
+                  (chosen.sourceType === FoodSource.USDA ||
+                    chosen.sourceType === FoodSource.OPEN_FOOD_FACTS),
+              );
+            }
             setErrorText(null);
             setShowReplaceDialog(false);
           }}

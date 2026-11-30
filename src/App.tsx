@@ -1,5 +1,11 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { IconChart, IconDiary, IconFoods, IconSettings } from './components/Icons';
+import {
+  IconChart,
+  IconDeveloper,
+  IconDiary,
+  IconFoods,
+  IconSettings,
+} from './components/Icons';
 import { Snackbar, type SnackbarMessage } from './components/Snackbar';
 import {
   createBackup,
@@ -14,7 +20,9 @@ import { AiFoodResolver } from './domain/aiFoodResolver';
 import { formatNumber, todayDateKey } from './domain/nutritionCalculator';
 import {
   FoodSource,
+  activityTypeLabelKey,
   defaultMealTypeForNow,
+  type ActivityEntry,
   type BodyWeightEntry,
   type CachedFood,
   type CustomDish,
@@ -28,6 +36,7 @@ import { createTranslator, getSavedLanguage, saveLanguage } from './i18n/locale'
 import type { SupportedLanguage } from './i18n/strings';
 import { FoodSearchService } from './network/foodSearchService';
 import { GeminiFoodClient } from './network/geminiFoodClient';
+import { DeveloperInfoDialog } from './ui/DeveloperInfoDialog';
 import { AiFoodAnalyzeDialog } from './ui/diary/AiFoodDialog';
 import { BarcodeProductDialog, type BarcodeSavedPayload } from './ui/diary/BarcodeProductDialog';
 import { DiaryScreen } from './ui/diary/DiaryScreen';
@@ -76,8 +85,11 @@ export const App: React.FC<AppProps> = ({
   const [language, setLanguage] = useState<SupportedLanguage>(() => getSavedLanguage());
   const [settings, setSettings] = useState<AppSettings>(() => SettingsStorage.loadAll());
   const [dailyProteinGoalG, setDailyProteinGoalG] = useState<number | null>(null);
+  const [addActivityToGoal, setAddActivityToGoal] = useState(false);
+  const [showDeveloperInfo, setShowDeveloperInfo] = useState(false);
 
   const [entries, setEntries] = useState<DiaryEntry[]>([]);
+  const [activities, setActivities] = useState<ActivityEntry[]>([]);
   const [customFoods, setCustomFoods] = useState<CustomFood[]>([]);
   const [customDishes, setCustomDishes] = useState<CustomDish[]>([]);
   const [cachedFoods, setCachedFoods] = useState<CachedFood[]>([]);
@@ -123,24 +135,36 @@ export const App: React.FC<AppProps> = ({
     [favoriteFoods],
   );
 
+  const latestWeightKg = useMemo(() => {
+    if (bodyWeights.length === 0) return null;
+    const latest = bodyWeights[bodyWeights.length - 1];
+    return latest && latest.weightKg > 0 ? latest.weightKg : null;
+  }, [bodyWeights]);
+
   const refreshDiary = useCallback(
     async (dateKey: string) => {
-      const rows = await db.getDiaryEntriesForDate(dateKey);
+      const [rows, dayActivities] = await Promise.all([
+        db.getDiaryEntriesForDate(dateKey),
+        db.getActivitiesForDate(dateKey),
+      ]);
       setEntries(rows);
+      setActivities(dayActivities);
     },
     [db],
   );
 
   const refreshLibraries = useCallback(async () => {
-    const [customs, dishes, cached, recents, favs, weights, proteinGoal] = await Promise.all([
-      db.getAllCustomFoods(),
-      db.getAllCustomDishes(),
-      db.getRecentCachedFoods(50),
-      db.getRecentFoodHistory(40),
-      db.getFavoriteFoodHistory(),
-      db.getAllBodyWeights(),
-      db.getDailyProteinGoal(),
-    ]);
+    const [customs, dishes, cached, recents, favs, weights, proteinGoal, addActGoal] =
+      await Promise.all([
+        db.getAllCustomFoods(),
+        db.getAllCustomDishes(),
+        db.getRecentCachedFoods(50),
+        db.getRecentFoodHistory(40),
+        db.getFavoriteFoodHistory(),
+        db.getAllBodyWeights(),
+        db.getDailyProteinGoal(),
+        db.getAddActivityToGoal(),
+      ]);
     setCustomFoods(customs);
     setCustomDishes(dishes);
     setCachedFoods(cached);
@@ -148,6 +172,7 @@ export const App: React.FC<AppProps> = ({
     setFavoriteFoods(favs);
     setBodyWeights(weights);
     setDailyProteinGoalG(proteinGoal);
+    setAddActivityToGoal(addActGoal);
   }, [db]);
 
   useEffect(() => {
@@ -241,6 +266,42 @@ export const App: React.FC<AppProps> = ({
     [db, foodRepository, refreshDiary, refreshLibraries, selectedDateKey, showSnackbar, t],
   );
 
+  const handleInsertActivity = useCallback(
+    async (entry: ActivityEntry) => {
+      await db.insertActivity(entry);
+      await refreshDiary(selectedDateKey);
+    },
+    [db, refreshDiary, selectedDateKey],
+  );
+
+  const handleUpdateActivity = useCallback(
+    async (entry: ActivityEntry) => {
+      await db.updateActivity(entry);
+      await refreshDiary(selectedDateKey);
+    },
+    [db, refreshDiary, selectedDateKey],
+  );
+
+  const handleDeleteActivity = useCallback(
+    async (entry: ActivityEntry) => {
+      if (entry.id === undefined) return;
+      await db.deleteActivity(entry.id);
+      await refreshDiary(selectedDateKey);
+      const label = t(activityTypeLabelKey(entry.activityType));
+      showSnackbar(t('activity_deleted_snackbar', label), {
+        actionLabel: t('btn_undo'),
+        durationMs: 6000,
+        onAction: () => {
+          void (async () => {
+            await db.insertActivity(entry);
+            await refreshDiary(selectedDateKey);
+          })();
+        },
+      });
+    },
+    [db, refreshDiary, selectedDateKey, showSnackbar, t],
+  );
+
   const handleToggleHistoryFavorite = useCallback(
     async (history: FoodHistory) => {
       await foodRepository.toggleHistoryFavorite(history);
@@ -309,7 +370,11 @@ export const App: React.FC<AppProps> = ({
   );
 
   const handleLogCandidateToDiary = useCallback(
-    async (candidate: FoodCandidate, grams: number) => {
+    async (
+      candidate: FoodCandidate,
+      grams: number,
+      portion?: { portionName: string; portionGrams: number | null; portionCount: number | null },
+    ) => {
       const dbName =
         candidate.sourceType === FoodSource.USDA ||
         candidate.sourceType === FoodSource.OPEN_FOOD_FACTS
@@ -329,8 +394,14 @@ export const App: React.FC<AppProps> = ({
         mealType: defaultMealTypeForNow(),
         dbProductName: dbName,
         barcode: candidate.barcode,
+        portionName: portion?.portionName ?? candidate.portionName ?? '',
+        portionGrams: portion?.portionGrams ?? candidate.portionGrams ?? null,
+        portionCount: portion?.portionCount ?? null,
       };
-      await foodRepository.markCandidateUsed(candidate, grams);
+      await foodRepository.markCandidateUsed(candidate, grams, {
+        portionName: entry.portionName,
+        portionGrams: entry.portionGrams,
+      });
       await db.insertDiaryEntry(entry);
       await foodRepository.recordDiaryEntryUsed(entry, candidate.cacheKey);
       await Promise.all([refreshDiary(selectedDateKey), refreshLibraries()]);
@@ -348,6 +419,7 @@ export const App: React.FC<AppProps> = ({
     async (params: {
       dailyGoal: number;
       dailyProteinGoalG: number | null;
+      addActivityToGoal: boolean;
       geminiKey: string;
       geminiModel: string;
       usdaKey: string;
@@ -358,9 +430,13 @@ export const App: React.FC<AppProps> = ({
         geminiModel: params.geminiModel,
         usdaApiKey: params.usdaKey,
       });
-      await db.setDailyProteinGoal(params.dailyProteinGoalG);
+      await Promise.all([
+        db.setDailyProteinGoal(params.dailyProteinGoalG),
+        db.setAddActivityToGoal(params.addActivityToGoal),
+      ]);
       setSettings(saved);
       setDailyProteinGoalG(params.dailyProteinGoalG);
+      setAddActivityToGoal(params.addActivityToGoal);
       showSnackbar(t('snackbar_settings_saved'));
     },
     [db, showSnackbar, t],
@@ -370,6 +446,7 @@ export const App: React.FC<AppProps> = ({
     const backup = await createBackup(db, {
       dailyKcalGoal: settings.dailyKcalGoal,
       dailyProteinGoalG,
+      addActivityToGoal,
       language,
     });
     const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
@@ -382,7 +459,7 @@ export const App: React.FC<AppProps> = ({
     link.remove();
     URL.revokeObjectURL(url);
     showSnackbar(t('snackbar_export_ok'));
-  }, [db, language, settings.dailyKcalGoal, showSnackbar, t]);
+  }, [addActivityToGoal, dailyProteinGoalG, db, language, settings.dailyKcalGoal, showSnackbar, t]);
 
   const handleImportBackup = useCallback(
     async (backup: DueBiteBackup, mode: ImportMode) => {
@@ -485,6 +562,8 @@ export const App: React.FC<AppProps> = ({
         fatPer100g: payload.fatPer100g,
         carbsPer100g: payload.carbsPer100g,
         sourceType: payload.sourceType,
+        portionName: payload.portionName,
+        portionGrams: payload.portionGrams,
       });
       const dbName =
         payload.sourceType === FoodSource.OPEN_FOOD_FACTS ||
@@ -505,6 +584,9 @@ export const App: React.FC<AppProps> = ({
         mealType: payload.mealType,
         dbProductName: dbName,
         barcode: payload.barcode,
+        portionName: payload.portionName,
+        portionGrams: payload.portionGrams,
+        portionCount: payload.portionCount,
       };
       await db.insertDiaryEntry(entry);
       await foodRepository.recordDiaryEntryUsed(entry, savedCandidate.cacheKey);
@@ -517,7 +599,21 @@ export const App: React.FC<AppProps> = ({
   return (
     <div className="app-shell">
       <header className="top-bar">
-        <h1 className="top-bar-title">{t('app_name')}</h1>
+        <div className="top-bar-inner">
+          <button
+            type="button"
+            className="top-bar-dev-btn"
+            aria-label={t('cd_developer_info')}
+            title={t('cd_developer_info')}
+            onClick={() => setShowDeveloperInfo(true)}
+          >
+            <span className="top-bar-dev-badge" aria-hidden="true">
+              <IconDeveloper size={18} />
+            </span>
+          </button>
+          <h1 className="top-bar-title">{t('app_name')}</h1>
+          <span className="top-bar-spacer" aria-hidden="true" />
+        </div>
       </header>
 
       <main className="app-main">
@@ -526,12 +622,15 @@ export const App: React.FC<AppProps> = ({
             selectedDateKey={selectedDateKey}
             onDateChange={setSelectedDateKey}
             entries={entries}
+            activities={activities}
             customFoods={customFoods}
             customDishes={customDishes}
             recentFoods={recentFoods}
             favoriteFoods={favoriteFoods}
             dailyKcalGoal={settings.dailyKcalGoal}
             dailyProteinGoalG={dailyProteinGoalG}
+            addActivityToGoal={addActivityToGoal}
+            latestWeightKg={latestWeightKg}
             foodRepository={foodRepository}
             usdaApiKey={settings.usdaApiKey}
             language={language}
@@ -540,6 +639,9 @@ export const App: React.FC<AppProps> = ({
             onUpdateEntry={(entry) => void handleUpdateEntry(entry)}
             onDeleteEntry={(entry) => void handleDeleteEntry(entry)}
             onRepeatEntry={(entry) => void handleRepeatEntry(entry)}
+            onInsertActivity={(entry) => void handleInsertActivity(entry)}
+            onUpdateActivity={(entry) => void handleUpdateActivity(entry)}
+            onDeleteActivity={(entry) => void handleDeleteActivity(entry)}
             onToggleHistoryFavorite={(history) => void handleToggleHistoryFavorite(history)}
             onOpenAiAnalyze={handleOpenAiAnalyze}
             onOpenBarcodeScan={handleOpenBarcodeScan}
@@ -566,8 +668,8 @@ export const App: React.FC<AppProps> = ({
             onInsertCustomDish={(dish) => void handleInsertCustomDish(dish)}
             onUpdateCustomDish={(dish) => void handleUpdateCustomDish(dish)}
             onDeleteCustomDish={(dish) => void handleDeleteCustomDish(dish)}
-            onLogCandidateToDiary={(candidate, grams) =>
-              void handleLogCandidateToDiary(candidate, grams)
+            onLogCandidateToDiary={(candidate, grams, portion) =>
+              void handleLogCandidateToDiary(candidate, grams, portion)
             }
           />
         )}
@@ -598,6 +700,7 @@ export const App: React.FC<AppProps> = ({
             currentLanguage={language}
             initialDailyGoal={settings.dailyKcalGoal}
             initialDailyProteinGoal={dailyProteinGoalG}
+            initialAddActivityToGoal={addActivityToGoal}
             initialGeminiKey={settings.geminiApiKey}
             initialGeminiModel={settings.geminiModel}
             initialUsdaKey={settings.usdaApiKey}
@@ -612,6 +715,10 @@ export const App: React.FC<AppProps> = ({
           />
         )}
       </main>
+
+      {showDeveloperInfo && (
+        <DeveloperInfoDialog t={t} onDismiss={() => setShowDeveloperInfo(false)} />
+      )}
 
       {showAiDialog && (
         <AiFoodAnalyzeDialog

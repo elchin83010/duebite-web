@@ -95,6 +95,9 @@ export interface DiaryEntry {
   mealType: MealTypeValue;
   dbProductName: string;
   barcode: string;
+  portionName?: string;
+  portionGrams?: number | null;
+  portionCount?: number | null;
 }
 
 export interface CustomFood {
@@ -109,6 +112,8 @@ export interface CustomFood {
   lastGrams: number;
   lastUsedAt: number;
   barcode: string;
+  portionName?: string;
+  portionGrams?: number | null;
 }
 
 export interface CachedFood {
@@ -126,6 +131,8 @@ export interface CachedFood {
   isFavorite: boolean;
   lastGrams: number;
   barcode: string;
+  portionName?: string;
+  portionGrams?: number | null;
 }
 
 export interface FoodHistory {
@@ -141,6 +148,8 @@ export interface FoodHistory {
   lastGrams: number;
   isFavorite: boolean;
   lastUsedAt: number;
+  portionName?: string;
+  portionGrams?: number | null;
 }
 
 export interface DishIngredient {
@@ -187,6 +196,83 @@ export interface FoodCandidate {
   fromCache: boolean;
   barcode: string;
   lastGrams: number;
+  portionName?: string;
+  portionGrams?: number | null;
+}
+
+export const ActivityType = {
+  RUNNING: 'RUNNING',
+  WALKING: 'WALKING',
+  CYCLING: 'CYCLING',
+  GYM: 'GYM',
+  OTHER: 'OTHER',
+} as const;
+
+export type ActivityTypeValue = (typeof ActivityType)[keyof typeof ActivityType];
+
+export const ALL_ACTIVITY_TYPES: readonly ActivityTypeValue[] = [
+  ActivityType.RUNNING,
+  ActivityType.WALKING,
+  ActivityType.CYCLING,
+  ActivityType.GYM,
+  ActivityType.OTHER,
+];
+
+export function normalizeActivityType(raw?: string | null): ActivityTypeValue {
+  switch (raw?.trim().toUpperCase()) {
+    case ActivityType.RUNNING:
+      return ActivityType.RUNNING;
+    case ActivityType.WALKING:
+      return ActivityType.WALKING;
+    case ActivityType.CYCLING:
+      return ActivityType.CYCLING;
+    case ActivityType.GYM:
+      return ActivityType.GYM;
+    case ActivityType.OTHER:
+      return ActivityType.OTHER;
+    default:
+      return ActivityType.OTHER;
+  }
+}
+
+export function activityTypeMet(type: string): number {
+  switch (normalizeActivityType(type)) {
+    case ActivityType.RUNNING:
+      return 9.8;
+    case ActivityType.WALKING:
+      return 3.5;
+    case ActivityType.CYCLING:
+      return 7.5;
+    case ActivityType.GYM:
+      return 5.0;
+    default:
+      return 4.0;
+  }
+}
+
+export function activityTypeLabelKey(type: string): StringKey {
+  switch (normalizeActivityType(type)) {
+    case ActivityType.RUNNING:
+      return 'activity_running';
+    case ActivityType.WALKING:
+      return 'activity_walking';
+    case ActivityType.CYCLING:
+      return 'activity_cycling';
+    case ActivityType.GYM:
+      return 'activity_gym';
+    default:
+      return 'activity_other';
+  }
+}
+
+export interface ActivityEntry {
+  id?: number;
+  dateKey: string;
+  activityType: ActivityTypeValue;
+  durationMinutes: number;
+  kcalBurned: number;
+  isApprox: boolean;
+  createdAt: number;
 }
 
 export interface FoodSearchResult {
@@ -220,6 +306,8 @@ export interface BarcodeLookupProduct {
   lastGrams: number;
   sourceType: string;
   fromCache: boolean;
+  portionName?: string;
+  portionGrams?: number | null;
 }
 
 export function isBarcodeNutritionComplete(product: BarcodeLookupProduct): boolean {
@@ -265,5 +353,7 @@ export function cachedFoodToCandidate(cached: CachedFood): FoodCandidate {
     fromCache: true,
     barcode: cached.barcode,
     lastGrams: cached.lastGrams,
+    portionName: cached.portionName ?? '',
+    portionGrams: cached.portionGrams ?? null,
   };
 }

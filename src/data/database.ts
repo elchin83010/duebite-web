@@ -1,5 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type {
+  ActivityEntry,
   AppSettingRecord,
   BodyWeightEntry,
   CachedFood,
@@ -54,10 +55,17 @@ export interface DueBiteDBSchema extends DBSchema {
     key: string;
     value: BodyWeightEntry;
   };
+  activity_entries: {
+    key: number;
+    value: ActivityEntry;
+    indexes: {
+      by_dateKey: string;
+    };
+  };
 }
 
 export const DB_NAME = 'duebite_database';
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 
 export class AppDatabase {
   private dbPromise: Promise<IDBPDatabase<DueBiteDBSchema>>;
@@ -113,6 +121,13 @@ export class AppDatabase {
         }
         if (!db.objectStoreNames.contains('body_weights')) {
           db.createObjectStore('body_weights', { keyPath: 'dateKey' });
+        }
+        if (!db.objectStoreNames.contains('activity_entries')) {
+          const activityStore = db.createObjectStore('activity_entries', {
+            keyPath: 'id',
+            autoIncrement: true,
+          });
+          activityStore.createIndex('by_dateKey', 'dateKey');
         }
       },
     });
@@ -370,6 +385,17 @@ export class AppDatabase {
     }
   }
 
+  async getAddActivityToGoal(): Promise<boolean> {
+    const db = await this.dbPromise;
+    const record = await db.get('app_settings', 'addActivityToGoal');
+    return record?.value === true;
+  }
+
+  async setAddActivityToGoal(enabled: boolean): Promise<void> {
+    const db = await this.dbPromise;
+    await db.put('app_settings', { key: 'addActivityToGoal', value: enabled });
+  }
+
   // --- CustomDish DAO ---
   async getAllCustomDishes(): Promise<CustomDish[]> {
     const db = await this.dbPromise;
@@ -413,6 +439,38 @@ export class AppDatabase {
     await db.delete('body_weights', dateKey);
   }
 
+  // --- ActivityEntry DAO ---
+  async getActivitiesForDate(dateKey: string): Promise<ActivityEntry[]> {
+    const db = await this.dbPromise;
+    const rows = await db.getAllFromIndex('activity_entries', 'by_dateKey', dateKey);
+    return rows.sort((a, b) => a.createdAt - b.createdAt || (a.id ?? 0) - (b.id ?? 0));
+  }
+
+  async getAllActivities(): Promise<ActivityEntry[]> {
+    const db = await this.dbPromise;
+    const rows = await db.getAll('activity_entries');
+    return rows.sort((a, b) => a.createdAt - b.createdAt || (a.id ?? 0) - (b.id ?? 0));
+  }
+
+  async insertActivity(entry: ActivityEntry): Promise<number> {
+    const db = await this.dbPromise;
+    const copy = { ...entry };
+    if (copy.id === undefined || copy.id === 0) {
+      delete copy.id;
+    }
+    return db.put('activity_entries', copy);
+  }
+
+  async updateActivity(entry: ActivityEntry): Promise<void> {
+    const db = await this.dbPromise;
+    await db.put('activity_entries', entry);
+  }
+
+  async deleteActivity(id: number): Promise<void> {
+    const db = await this.dbPromise;
+    await db.delete('activity_entries', id);
+  }
+
   // --- Diary date range helper (for 7-day chart) ---
   async getDiaryEntriesForDates(dateKeys: readonly string[]): Promise<Record<string, DiaryEntry[]>> {
     const db = await this.dbPromise;
@@ -436,6 +494,7 @@ export class AppDatabase {
         'app_settings',
         'custom_dishes',
         'body_weights',
+        'activity_entries',
       ],
       'readwrite',
     );
@@ -447,6 +506,7 @@ export class AppDatabase {
       tx.objectStore('app_settings').clear(),
       tx.objectStore('custom_dishes').clear(),
       tx.objectStore('body_weights').clear(),
+      tx.objectStore('activity_entries').clear(),
     ]);
     await tx.done;
   }

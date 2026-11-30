@@ -11,6 +11,9 @@ export interface DetectedAiFood {
   fallbackProteinPer100g: number | null;
   fallbackFatPer100g: number | null;
   fallbackCarbsPer100g: number | null;
+  portionCount?: number | null;
+  portionGrams?: number | null;
+  portionName?: string;
 }
 
 export type GeminiErrorReason =
@@ -106,6 +109,8 @@ function buildPrompt(userText: string, languageTag: string): string {
     `      "name": "Product name in ${langName}",`,
     '      "search_query": "Short generic English name for USDA/OFF lookup (e.g. \'chicken breast cooked\', \'boiled white rice\')",',
     '      "approx_grams": 150,',
+    '      "portion_count": 2,',
+    '      "portion_grams": 75,',
     '      "fallback_kcal_per_100g": 165,',
     '      "fallback_protein_per_100g": 31,',
     '      "fallback_fat_per_100g": 3.6,',
@@ -116,7 +121,8 @@ function buildPrompt(userText: string, languageTag: string): string {
     '',
     'Rules:',
     '- `approx_grams` must be a positive number > 0.',
-    '- `search_query` must be concise English words representing the WHOLE dish as eaten (e.g. "cheeseburger with bun", "caesar salad with chicken", NOT just "beef patty").',
+    '- Include optional `portion_count` and `portion_grams` ONLY when the food is naturally counted in pieces/slices/bars/eggs; otherwise omit them or set null.',
+    '- `search_query` must be concise English words representing the EXACT food form as eaten (e.g. "cheeseburger with bun", "boba milk tea spread", "caesar salad with chicken" — NEVER drop the food form like "spread", "jam", "chips", or "sauce", so "boba spread" does NOT become "milk tea").',
     '- If no food is visible or described, return {"items": []}.',
     textSection,
   ].join('\n');
@@ -280,6 +286,18 @@ export function parseGeminiFoodJson(rawText: string): DetectedAiFood[] {
     const grams = Number(obj.approx_grams);
     if (!Number.isFinite(grams) || grams <= 0) continue;
 
+    const portionCountRaw = optNonNegNumber(obj, 'portion_count');
+    const portionGramsRaw = optNonNegNumber(obj, 'portion_grams');
+    const validPortionCount =
+      portionCountRaw !== null && portionCountRaw > 0 && portionCountRaw <= 10_000
+        ? portionCountRaw
+        : null;
+    const validPortionGrams =
+      portionGramsRaw !== null && portionGramsRaw > 0 && portionGramsRaw <= 50_000
+        ? portionGramsRaw
+        : null;
+    const portionName = typeof obj.portion_name === 'string' ? obj.portion_name.trim() : '';
+
     items.push({
       name,
       searchQuery,
@@ -288,6 +306,9 @@ export function parseGeminiFoodJson(rawText: string): DetectedAiFood[] {
       fallbackProteinPer100g: optNonNegNumber(obj, 'fallback_protein_per_100g'),
       fallbackFatPer100g: optNonNegNumber(obj, 'fallback_fat_per_100g'),
       fallbackCarbsPer100g: optNonNegNumber(obj, 'fallback_carbs_per_100g'),
+      portionCount: validPortionCount,
+      portionGrams: validPortionGrams,
+      portionName,
     });
   }
   return items;

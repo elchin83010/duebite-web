@@ -15,6 +15,7 @@ export interface SettingsScreenProps {
   currentLanguage: SupportedLanguage;
   initialDailyGoal: number;
   initialDailyProteinGoal: number | null;
+  initialAddActivityToGoal: boolean;
   initialGeminiKey: string;
   initialGeminiModel: string;
   initialUsdaKey: string;
@@ -28,6 +29,7 @@ export interface SettingsScreenProps {
   onSaveSettings: (params: {
     dailyGoal: number;
     dailyProteinGoalG: number | null;
+    addActivityToGoal: boolean;
     geminiKey: string;
     geminiModel: string;
     usdaKey: string;
@@ -63,6 +65,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   currentLanguage,
   initialDailyGoal,
   initialDailyProteinGoal,
+  initialAddActivityToGoal,
   initialGeminiKey,
   initialGeminiModel,
   initialUsdaKey,
@@ -78,6 +81,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     initialDailyProteinGoal !== null ? formatNumber(initialDailyProteinGoal) : '',
   );
   const [proteinGoalError, setProteinGoalError] = useState<string | null>(null);
+  const [addActivityToGoal, setAddActivityToGoal] = useState(initialAddActivityToGoal);
   const [geminiKey, setGeminiKey] = useState(initialGeminiKey);
   const [geminiModel, setGeminiModel] = useState(initialGeminiModel);
   const [usdaKey, setUsdaKey] = useState(initialUsdaKey);
@@ -104,6 +108,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     );
     setProteinGoalError(null);
   }, [initialDailyProteinGoal]);
+
+  useEffect(() => {
+    setAddActivityToGoal(initialAddActivityToGoal);
+  }, [initialAddActivityToGoal]);
 
   useEffect(() => {
     return () => {
@@ -169,6 +177,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     onSaveSettings({
       dailyGoal: goal,
       dailyProteinGoalG: parsedProteinGoal,
+      addActivityToGoal,
       geminiKey: geminiKey.trim(),
       geminiModel: normalizedModel,
       usdaKey: usdaKey.trim(),
@@ -257,6 +266,22 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           <span className="field-support">{t('support_daily_protein_goal')}</span>
           {proteinGoalError && <span className="field-error">{proteinGoalError}</span>}
         </div>
+        <hr className="divider" style={{ margin: '6px 0' }} />
+        <label className="settings-toggle-row" htmlFor="settings-add-activity-to-goal">
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontWeight: 500, fontSize: '0.9rem' }}>
+              {t('settings_add_activity_to_goal_title')}
+            </div>
+            <div className="muted text-xs">{t('settings_add_activity_to_goal_desc')}</div>
+          </div>
+          <input
+            id="settings-add-activity-to-goal"
+            type="checkbox"
+            className="toggle-checkbox"
+            checked={addActivityToGoal}
+            onChange={(e) => setAddActivityToGoal(e.target.checked)}
+          />
+        </label>
       </section>
 
       {/* API Keys Card */}
@@ -495,12 +520,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               pendingImport.foodHistory.length,
             )}
           </div>
-          {(pendingImport.customDishes.length > 0 || pendingImport.bodyWeights.length > 0) && (
+          {(pendingImport.customDishes.length > 0 ||
+            pendingImport.bodyWeights.length > 0 ||
+            pendingImport.activityEntries.length > 0) && (
             <div className="muted text-xs">
               {t(
                 'import_extra_counts',
                 pendingImport.customDishes.length,
                 pendingImport.bodyWeights.length,
+                pendingImport.activityEntries.length,
               )}
             </div>
           )}

@@ -1,6 +1,8 @@
 import {
   FoodSource,
+  normalizeActivityType,
   normalizeMealType,
+  type ActivityEntry,
   type BodyWeightEntry,
   type CachedFood,
   type CustomDish,
@@ -15,7 +17,7 @@ import type { AppDatabase } from './database';
 import { MAX_CACHE_ITEMS } from './foodRepository';
 
 export const BACKUP_FORMAT = 'duebite-backup';
-export const BACKUP_VERSION = 2;
+export const BACKUP_VERSION = 3;
 
 export interface DueBiteBackup {
   format: typeof BACKUP_FORMAT;
@@ -25,6 +27,7 @@ export interface DueBiteBackup {
     dailyKcalGoal: number;
     dailyProteinGoalG: number | null;
     language: SupportedLanguage;
+    addActivityToGoal?: boolean;
   };
   diaryEntries: Omit<DiaryEntry, 'id'>[];
   customFoods: Omit<CustomFood, 'id'>[];
@@ -32,6 +35,7 @@ export interface DueBiteBackup {
   cachedFoods: Omit<CachedFood, 'id'>[];
   foodHistory: FoodHistory[];
   bodyWeights: BodyWeightEntry[];
+  activityEntries: Omit<ActivityEntry, 'id'>[];
 }
 
 export type ImportMode = 'merge' | 'replace';
@@ -46,6 +50,12 @@ function asPositiveNumber(v: unknown, fallback = 100): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+function asOptionalPositiveNumber(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 function asString(v: unknown, fallback = ''): string {
   return typeof v === 'string' ? v : fallback;
 }
@@ -56,6 +66,7 @@ export async function createBackup(
     dailyKcalGoal: number;
     dailyProteinGoalG?: number | null;
     language: SupportedLanguage;
+    addActivityToGoal?: boolean;
   },
 ): Promise<DueBiteBackup> {
   const [
@@ -65,7 +76,9 @@ export async function createBackup(
     cachedFoods,
     foodHistory,
     bodyWeights,
+    activityEntries,
     storedProteinGoal,
+    storedAddActivity,
   ] = await Promise.all([
     db.getAllDiaryEntries(),
     db.getAllCustomFoods(),
@@ -73,7 +86,9 @@ export async function createBackup(
     db.getAllCachedFoods(),
     db.getAllFoodHistory(),
     db.getAllBodyWeights(),
+    db.getAllActivities(),
     db.getDailyProteinGoal(),
+    db.getAddActivityToGoal(),
   ]);
 
   const resolvedProteinGoal =
@@ -82,6 +97,9 @@ export async function createBackup(
     resolvedProteinGoal !== null && Number.isFinite(resolvedProteinGoal) && resolvedProteinGoal > 0
       ? resolvedProteinGoal
       : null;
+
+  const resolvedAddActivity =
+    settings.addActivityToGoal !== undefined ? settings.addActivityToGoal : storedAddActivity;
 
   // Note: API keys are intentionally excluded from backups for security.
   return {
@@ -92,6 +110,7 @@ export async function createBackup(
       dailyKcalGoal: Math.max(0, Math.round(settings.dailyKcalGoal)),
       dailyProteinGoalG: safeProteinGoal,
       language: settings.language,
+      addActivityToGoal: Boolean(resolvedAddActivity),
     },
     diaryEntries: diaryEntries.map(({ id: _id, ...rest }) => rest),
     customFoods: customFoods.map(({ id: _id, ...rest }) => rest),
@@ -99,6 +118,7 @@ export async function createBackup(
     cachedFoods: cachedFoods.map(({ id: _id, ...rest }) => rest),
     foodHistory,
     bodyWeights,
+    activityEntries: activityEntries.map(({ id: _id, ...rest }) => rest),
   };
 }
 
@@ -140,6 +160,10 @@ export function parseBackupJson(rawText: string): DueBiteBackup {
     proteinGoalNum !== null && Number.isFinite(proteinGoalNum) && proteinGoalNum > 0
       ? proteinGoalNum
       : null;
+  const addActivityToGoal =
+    typeof rawSettings.addActivityToGoal === 'boolean'
+      ? rawSettings.addActivityToGoal
+      : undefined;
 
   const diaryEntries: Omit<DiaryEntry, 'id'>[] = [];
   for (const item of obj.diaryEntries) {
@@ -148,7 +172,7 @@ export function parseBackupJson(rawText: string): DueBiteBackup {
     const dateKey = asString(r.dateKey).trim();
     const foodName = asString(r.foodName).trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || !foodName) continue;
-    diaryEntries.push({
+    const entry: Omit<DiaryEntry, 'id'> = {
       dateKey,
       foodName,
       grams: asPositiveNumber(r.grams, 100),
@@ -162,7 +186,14 @@ export function parseBackupJson(rawText: string): DueBiteBackup {
       mealType: normalizeMealType(asString(r.mealType)),
       dbProductName: asString(r.dbProductName),
       barcode: asString(r.barcode),
-    });
+    };
+    const pName = asString(r.portionName);
+    const pGrams = asOptionalPositiveNumber(r.portionGrams);
+    const pCount = asOptionalPositiveNumber(r.portionCount);
+    if (pName) entry.portionName = pName;
+    if (pGrams !== null) entry.portionGrams = pGrams;
+    if (pCount !== null) entry.portionCount = pCount;
+    diaryEntries.push(entry);
   }
 
   const customFoods: Omit<CustomFood, 'id'>[] = [];
@@ -171,7 +202,7 @@ export function parseBackupJson(rawText: string): DueBiteBackup {
     const r = item as Record<string, unknown>;
     const name = asString(r.name).trim();
     if (!name) continue;
-    customFoods.push({
+    const food: Omit<CustomFood, 'id'> = {
       name,
       kcalPer100g: asFiniteNumber(r.kcalPer100g, 0),
       proteinPer100g: asFiniteNumber(r.proteinPer100g, 0),
@@ -182,7 +213,12 @@ export function parseBackupJson(rawText: string): DueBiteBackup {
       lastGrams: asPositiveNumber(r.lastGrams, 100),
       lastUsedAt: asFiniteNumber(r.lastUsedAt, 0),
       barcode: asString(r.barcode),
-    });
+    };
+    const pName = asString(r.portionName);
+    const pGrams = asOptionalPositiveNumber(r.portionGrams);
+    if (pName) food.portionName = pName;
+    if (pGrams !== null) food.portionGrams = pGrams;
+    customFoods.push(food);
   }
 
   const cachedFoods: Omit<CachedFood, 'id'>[] = [];
@@ -192,7 +228,7 @@ export function parseBackupJson(rawText: string): DueBiteBackup {
     const cacheKey = asString(r.cacheKey).trim();
     const name = asString(r.name).trim();
     if (!cacheKey || !name) continue;
-    cachedFoods.push({
+    const cached: Omit<CachedFood, 'id'> = {
       cacheKey,
       name,
       brand: asString(r.brand),
@@ -206,7 +242,12 @@ export function parseBackupJson(rawText: string): DueBiteBackup {
       isFavorite: Boolean(r.isFavorite),
       lastGrams: asPositiveNumber(r.lastGrams, 100),
       barcode: asString(r.barcode),
-    });
+    };
+    const pName = asString(r.portionName);
+    const pGrams = asOptionalPositiveNumber(r.portionGrams);
+    if (pName) cached.portionName = pName;
+    if (pGrams !== null) cached.portionGrams = pGrams;
+    cachedFoods.push(cached);
   }
 
   const foodHistory: FoodHistory[] = [];
@@ -216,7 +257,7 @@ export function parseBackupJson(rawText: string): DueBiteBackup {
     const historyKey = asString(r.historyKey).trim();
     const foodName = asString(r.foodName).trim();
     if (!historyKey || !foodName) continue;
-    foodHistory.push({
+    const hist: FoodHistory = {
       historyKey,
       foodName,
       dbProductName: asString(r.dbProductName),
@@ -229,7 +270,12 @@ export function parseBackupJson(rawText: string): DueBiteBackup {
       lastGrams: asPositiveNumber(r.lastGrams, 100),
       isFavorite: Boolean(r.isFavorite),
       lastUsedAt: asFiniteNumber(r.lastUsedAt, Date.now()),
-    });
+    };
+    const pName = asString(r.portionName);
+    const pGrams = asOptionalPositiveNumber(r.portionGrams);
+    if (pName) hist.portionName = pName;
+    if (pGrams !== null) hist.portionGrams = pGrams;
+    foodHistory.push(hist);
   }
 
   const customDishes: Omit<CustomDish, 'id'>[] = [];
@@ -286,17 +332,57 @@ export function parseBackupJson(rawText: string): DueBiteBackup {
     }
   }
 
+  const activityEntries: Omit<ActivityEntry, 'id'>[] = [];
+  if (Array.isArray(obj.activityEntries)) {
+    for (const item of obj.activityEntries) {
+      if (!item || typeof item !== 'object') continue;
+      const r = item as Record<string, unknown>;
+      const dateKey = asString(r.dateKey).trim();
+      const duration = Math.round(Number(r.durationMinutes));
+      const kcal = Number(r.kcalBurned);
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(dateKey) ||
+        !Number.isFinite(duration) ||
+        duration < 1 ||
+        duration > 1440 ||
+        !Number.isFinite(kcal) ||
+        kcal <= 0
+      ) {
+        continue;
+      }
+      activityEntries.push({
+        dateKey,
+        activityType: normalizeActivityType(asString(r.activityType)),
+        durationMinutes: duration,
+        kcalBurned: kcal,
+        isApprox:
+          typeof r.isApprox === 'boolean'
+            ? r.isApprox
+            : typeof r.isManualKcal === 'boolean'
+              ? !r.isManualKcal
+              : true,
+        createdAt: asFiniteNumber(r.createdAt, Date.now()),
+      });
+    }
+  }
+
   return {
     format: BACKUP_FORMAT,
     version: asFiniteNumber(obj.version, BACKUP_VERSION),
     exportedAt: asString(obj.exportedAt, new Date().toISOString()),
-    settings: { dailyKcalGoal: goal, dailyProteinGoalG, language: lang },
+    settings: {
+      dailyKcalGoal: goal,
+      dailyProteinGoalG,
+      language: lang,
+      ...(addActivityToGoal !== undefined ? { addActivityToGoal } : {}),
+    },
     diaryEntries,
     customFoods,
     customDishes,
     cachedFoods,
     foodHistory,
     bodyWeights,
+    activityEntries,
   };
 }
 
@@ -308,6 +394,9 @@ export async function importBackup(
   if (mode === 'replace') {
     await db.clearAllStores();
     await db.setDailyProteinGoal(backup.settings.dailyProteinGoalG);
+    if (backup.settings.addActivityToGoal !== undefined) {
+      await db.setAddActivityToGoal(backup.settings.addActivityToGoal);
+    }
     await db.insertDiaryEntries(backup.diaryEntries);
     for (const food of backup.customFoods) {
       await db.insertCustomFood(food);
@@ -323,18 +412,25 @@ export async function importBackup(
     for (const bw of backup.bodyWeights) {
       await db.upsertBodyWeight(bw);
     }
+    for (const act of backup.activityEntries) {
+      await db.insertActivity(act);
+    }
     return;
   }
 
   if (backup.settings.dailyProteinGoalG !== null) {
     await db.setDailyProteinGoal(backup.settings.dailyProteinGoalG);
   }
+  if (backup.settings.addActivityToGoal !== undefined) {
+    await db.setAddActivityToGoal(backup.settings.addActivityToGoal);
+  }
 
-  // Merge mode: deduplicate diary entries, custom foods, and custom dishes; upsert cache and history.
-  const [existingDiary, existingCustom, existingDishes] = await Promise.all([
+  // Merge mode: deduplicate diary entries, custom foods, dishes, and activities; upsert cache & history.
+  const [existingDiary, existingCustom, existingDishes, existingActivities] = await Promise.all([
     db.getAllDiaryEntries(),
     db.getAllCustomFoods(),
     db.getAllCustomDishes(),
+    db.getAllActivities(),
   ]);
 
   const diaryKeys = new Set(
@@ -400,6 +496,20 @@ export async function importBackup(
     const existing = existingWeights.get(bw.dateKey);
     if (!existing || bw.updatedAt >= existing.updatedAt) {
       await db.upsertBodyWeight(bw);
+    }
+  }
+
+  const activityKeys = new Set(
+    existingActivities.map(
+      (a) =>
+        `${a.dateKey}|${a.activityType}|${a.durationMinutes}|${Math.round(a.kcalBurned)}|${a.createdAt}`,
+    ),
+  );
+  for (const act of backup.activityEntries) {
+    const k = `${act.dateKey}|${act.activityType}|${act.durationMinutes}|${Math.round(act.kcalBurned)}|${act.createdAt}`;
+    if (!activityKeys.has(k)) {
+      activityKeys.add(k);
+      await db.insertActivity(act);
     }
   }
 }

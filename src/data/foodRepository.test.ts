@@ -69,11 +69,12 @@ describe('AppDatabase & FoodRepository (IndexedDB)', () => {
     const repo = new FoodRepository(db, new FoodSearchService(mockFetch));
     const res = await repo.searchFoods('yogurt', '');
     expect(res.offlineFallback).toBe(false);
-    expect(res.items.map((i) => i.sourceType)).toEqual([
-      FoodSource.CUSTOM,
-      FoodSource.USDA,
-      FoodSource.OPEN_FOOD_FACTS,
-    ]);
+    expect(res.items).toHaveLength(3);
+    expect(new Set(res.items.map((i) => i.sourceType))).toEqual(
+      new Set([FoodSource.CUSTOM, FoodSource.USDA, FoodSource.OPEN_FOOD_FACTS]),
+    );
+    // Ranking puts closer title matches ("Yogurt OFF", "Yogurt Plain USDA") ahead of "Homemade Yogurt".
+    expect(res.items[0].name).toBe('Yogurt OFF');
 
     const cached = await db.getAllCachedFoods();
     expect(cached).toHaveLength(2);

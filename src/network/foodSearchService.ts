@@ -3,6 +3,7 @@ import {
   type BarcodeLookupResult,
   type FoodCandidate,
 } from '../domain/types';
+import { parseOpenFoodFactsServing, parseUsdaServing } from '../domain/servingParser';
 
 export const SEARCH_TIMEOUT_MS = 10_000;
 const KJ_PER_KCAL = 4.184;
@@ -86,6 +87,11 @@ export function parseUsdaResponse(rawJson: string): FoodCandidate[] {
     const resolvedKcal = kcal ?? (energyKj !== null ? energyKj / KJ_PER_KCAL : null);
     if (resolvedKcal === null && !hasAnyMacro) continue;
 
+    const servingSize = optNonNegNumber(obj, 'servingSize');
+    const servingSizeUnit = asString(obj.servingSizeUnit) || null;
+    const householdServing = asString(obj.householdServingFullText) || null;
+    const parsedServing = parseUsdaServing(servingSize, servingSizeUnit, householdServing);
+
     const key = Number.isFinite(fdcId) && fdcId > 0 ? `usda:${fdcId}` : `usda:${name.toLowerCase()}`;
     results.push({
       cacheKey: key,
@@ -99,6 +105,8 @@ export function parseUsdaResponse(rawJson: string): FoodCandidate[] {
       fromCache: false,
       barcode: '',
       lastGrams: 100,
+      portionName: parsedServing.portionName,
+      portionGrams: parsedServing.portionGrams,
     });
   }
   return results;
@@ -142,6 +150,11 @@ export function parseOpenFoodFactsResponse(rawJson: string): FoodCandidate[] {
       'proteins_100g' in nutr || 'fat_100g' in nutr || 'carbohydrates_100g' in nutr;
     if (resolvedKcal === null && !hasMacro) continue;
 
+    const parsedServing = parseOpenFoodFactsServing(
+      optNonNegNumber(obj, 'serving_quantity'),
+      asString(obj.serving_size) || null,
+    );
+
     const key = code ? `off:${code}` : `off:${name.toLowerCase()}:${brand.toLowerCase()}`;
     results.push({
       cacheKey: key,
@@ -155,6 +168,8 @@ export function parseOpenFoodFactsResponse(rawJson: string): FoodCandidate[] {
       fromCache: false,
       barcode: code,
       lastGrams: 100,
+      portionName: parsedServing.portionName,
+      portionGrams: parsedServing.portionGrams,
     });
   }
   return results;
@@ -211,6 +226,11 @@ export function parseOpenFoodFactsBarcodeResponse(
     return { kind: 'not_found', barcode: clean };
   }
 
+  const parsedServing = parseOpenFoodFactsServing(
+    optNonNegNumber(prod, 'serving_quantity'),
+    asString(prod.serving_size) || null,
+  );
+
   return {
     kind: 'found',
     product: {
@@ -224,6 +244,8 @@ export function parseOpenFoodFactsBarcodeResponse(
       lastGrams: 100,
       sourceType: FoodSource.OPEN_FOOD_FACTS,
       fromCache: false,
+      portionName: parsedServing.portionName,
+      portionGrams: parsedServing.portionGrams,
     },
   };
 }
@@ -307,7 +329,7 @@ export class FoodSearchService {
     url.searchParams.set('action', 'process');
     url.searchParams.set('json', '1');
     url.searchParams.set('page_size', '15');
-    url.searchParams.set('fields', 'code,product_name,brands,nutriments');
+    url.searchParams.set('fields', 'code,product_name,brands,nutriments,serving_size,serving_quantity');
 
     try {
       const response = await fetchWithTimeout(this.fetchImpl, url.toString(), timeoutMs, signal);
@@ -335,7 +357,7 @@ export class FoodSearchService {
     );
     url.searchParams.set(
       'fields',
-      'code,product_name,product_name_en,product_name_ru,product_name_tr,brands,nutriments',
+      'code,product_name,product_name_en,product_name_ru,product_name_tr,brands,nutriments,serving_size,serving_quantity',
     );
 
     try {

@@ -5,7 +5,6 @@ import {
   calculateMacros,
   formatNumber,
   parseNonNegativeDouble,
-  parsePositiveDouble,
 } from '../../domain/nutritionCalculator';
 import {
   ALL_MEAL_TYPES,
@@ -18,6 +17,7 @@ import {
   type MealTypeValue,
 } from '../../domain/types';
 import type { Translator } from '../../i18n/locale';
+import { PortionAmountInput, resolvePortionAmount } from './PortionAmountInput';
 
 export interface BarcodeSavedPayload {
   barcode: string;
@@ -30,6 +30,9 @@ export interface BarcodeSavedPayload {
   carbsPer100g: number;
   sourceType: string;
   mealType: MealTypeValue;
+  portionName: string;
+  portionGrams: number | null;
+  portionCount: number | null;
 }
 
 interface BarcodeProductDialogProps {
@@ -55,7 +58,13 @@ export const BarcodeProductDialog: React.FC<BarcodeProductDialogProps> = ({
 
   const [name, setName] = useState('');
   const [brand, setBrand] = useState('');
+  const [usePortionMode, setUsePortionMode] = useState(false);
   const [gramsText, setGramsText] = useState('100');
+  const [portionCountText, setPortionCountText] = useState('1');
+  const [portionGramsText, setPortionGramsText] = useState('');
+  const [preservedPortionName, setPreservedPortionName] = useState('');
+  const [hadInitialPortion, setHadInitialPortion] = useState(false);
+  const [hasDbPortion, setHasDbPortion] = useState(false);
   const [kcalText, setKcalText] = useState('');
   const [proteinText, setProteinText] = useState('');
   const [fatText, setFatText] = useState('');
@@ -80,6 +89,16 @@ export const BarcodeProductDialog: React.FC<BarcodeProductDialogProps> = ({
           setName(p.name);
           setBrand(p.brand);
           setGramsText(formatNumber(p.lastGrams > 0 ? p.lastGrams : 100));
+          setPreservedPortionName(p.portionName ?? '');
+          if (p.portionGrams && p.portionGrams > 0) {
+            setPortionGramsText(formatNumber(p.portionGrams));
+            setHadInitialPortion(true);
+            setHasDbPortion(!p.fromCache);
+          } else {
+            setPortionGramsText('');
+            setHadInitialPortion(false);
+            setHasDbPortion(false);
+          }
           // Keep unknown nutrition fields empty instead of substituting 0.
           setKcalText(p.kcalPer100g !== null ? formatNumber(p.kcalPer100g) : '');
           setProteinText(p.proteinPer100g !== null ? formatNumber(p.proteinPer100g) : '');
@@ -105,7 +124,14 @@ export const BarcodeProductDialog: React.FC<BarcodeProductDialogProps> = ({
     };
   }, [barcode, retryNonce, foodRepository]);
 
-  const parsedGrams = parsePositiveDouble(gramsText);
+  const resolvedAmount = resolvePortionAmount({
+    usePortionMode,
+    gramsText,
+    portionCountText,
+    portionGramsText,
+    preservedPortionName,
+  });
+  const parsedGrams = resolvedAmount?.grams ?? null;
   const parsedKcal = parseNonNegativeDouble(kcalText);
   const parsedProtein = parseNonNegativeDouble(proteinText);
   const parsedFat = parseNonNegativeDouble(fatText);
@@ -113,9 +139,12 @@ export const BarcodeProductDialog: React.FC<BarcodeProductDialogProps> = ({
 
   const handleSave = () => {
     const trimmedName = name.trim();
+    if (!resolvedAmount) {
+      setErrorText(usePortionMode ? t('portion_error_invalid') : t('barcode_error_missing_fields'));
+      return;
+    }
     if (
       !trimmedName ||
-      parsedGrams === null ||
       parsedKcal === null ||
       parsedProtein === null ||
       parsedFat === null ||
@@ -128,13 +157,16 @@ export const BarcodeProductDialog: React.FC<BarcodeProductDialogProps> = ({
       barcode,
       name: trimmedName,
       brand,
-      grams: parsedGrams,
+      grams: resolvedAmount.grams,
       kcalPer100g: parsedKcal,
       proteinPer100g: parsedProtein,
       fatPer100g: parsedFat,
       carbsPer100g: parsedCarbs,
       sourceType,
       mealType,
+      portionName: resolvedAmount.portionName,
+      portionGrams: resolvedAmount.portionGrams,
+      portionCount: resolvedAmount.portionCount,
     });
   };
 
@@ -238,21 +270,31 @@ export const BarcodeProductDialog: React.FC<BarcodeProductDialogProps> = ({
 
           {brand.trim() && <div className="muted text-xs">{brand}</div>}
 
-          <label className="field">
-            <span className="field-label">{t('label_grams_required')}</span>
-            <div className="field-input-wrap">
-              <input
-                type="text"
-                inputMode="decimal"
-                className="field-input"
-                value={gramsText}
-                onChange={(e) => {
-                  setGramsText(e.target.value);
-                  setErrorText(null);
-                }}
-              />
-            </div>
-          </label>
+          <PortionAmountInput
+            usePortionMode={usePortionMode}
+            onUsePortionModeChange={(next) => {
+              setUsePortionMode(next);
+              setErrorText(null);
+            }}
+            gramsText={gramsText}
+            onGramsTextChange={(next) => {
+              setGramsText(next);
+              setErrorText(null);
+            }}
+            portionCountText={portionCountText}
+            onPortionCountTextChange={(next) => {
+              setPortionCountText(next);
+              setErrorText(null);
+            }}
+            portionGramsText={portionGramsText}
+            onPortionGramsTextChange={(next) => {
+              setPortionGramsText(next);
+              setErrorText(null);
+            }}
+            hadInitialPortion={hadInitialPortion}
+            hasDbPortion={hasDbPortion}
+            t={t}
+          />
 
           <label className="field">
             <span className="field-label">{t('label_kcal_100g_required')}</span>

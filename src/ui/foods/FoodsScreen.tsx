@@ -14,7 +14,7 @@ import {
   calculateMacros,
   formatNumber,
   parseNonNegativeDouble,
-  parsePositiveDouble,
+  parsePortionGrams,
 } from '../../domain/nutritionCalculator';
 import {
   FoodSource,
@@ -28,6 +28,11 @@ import {
   type FoodSearchResult,
 } from '../../domain/types';
 import type { Translator } from '../../i18n/locale';
+import {
+  PortionAmountInput,
+  resolvePortionAmount,
+  type ResolvedPortionAmount,
+} from '../diary/PortionAmountInput';
 import { CustomDishDialog } from './CustomDishDialog';
 
 type SourceFilter = 'ALL' | 'CUSTOM' | 'CACHE' | 'USDA' | 'OPEN_FOOD_FACTS';
@@ -47,7 +52,11 @@ export interface FoodsScreenProps {
   onInsertCustomDish: (dish: Omit<CustomDish, 'id' | 'createdAt' | 'updatedAt'>) => void;
   onUpdateCustomDish: (dish: CustomDish) => void;
   onDeleteCustomDish: (dish: CustomDish) => void;
-  onLogCandidateToDiary: (candidate: FoodCandidate, grams: number) => void;
+  onLogCandidateToDiary: (
+    candidate: FoodCandidate,
+    grams: number,
+    portion?: { portionName: string; portionGrams: number | null; portionCount: number | null },
+  ) => void;
 }
 
 export const FoodsScreen: React.FC<FoodsScreenProps> = ({
@@ -261,6 +270,8 @@ export const FoodsScreen: React.FC<FoodsScreenProps> = ({
                 fromCache: false,
                 barcode: food.barcode,
                 lastGrams: food.lastGrams,
+                portionName: food.portionName ?? '',
+                portionGrams: food.portionGrams ?? null,
               };
               const favKey = historyKeyFor({
                 foodName: asCandidate.name,
@@ -436,7 +447,7 @@ export const FoodsScreen: React.FC<FoodsScreenProps> = ({
           initialFood={null}
           t={t}
           onDismiss={() => setShowCreateDialog(false)}
-          onSave={(name, kcal, protein, fat, carbs) => {
+          onSave={(name, kcal, protein, fat, carbs, portionName, portionGrams) => {
             onInsertCustomFood({
               name,
               kcalPer100g: kcal,
@@ -448,6 +459,8 @@ export const FoodsScreen: React.FC<FoodsScreenProps> = ({
               lastGrams: 100,
               lastUsedAt: 0,
               barcode: '',
+              portionName,
+              portionGrams,
             });
             setShowCreateDialog(false);
           }}
@@ -461,7 +474,7 @@ export const FoodsScreen: React.FC<FoodsScreenProps> = ({
           initialFood={editingFood}
           t={t}
           onDismiss={() => setEditingFood(null)}
-          onSave={(name, kcal, protein, fat, carbs) => {
+          onSave={(name, kcal, protein, fat, carbs, portionName, portionGrams) => {
             onUpdateCustomFood({
               ...editingFood,
               name,
@@ -469,6 +482,8 @@ export const FoodsScreen: React.FC<FoodsScreenProps> = ({
               proteinPer100g: protein,
               fatPer100g: fat,
               carbsPer100g: carbs,
+              portionName,
+              portionGrams,
             });
             setEditingFood(null);
           }}
@@ -519,8 +534,12 @@ export const FoodsScreen: React.FC<FoodsScreenProps> = ({
           candidate={loggingCandidate}
           t={t}
           onDismiss={() => setLoggingCandidate(null)}
-          onConfirm={(grams) => {
-            onLogCandidateToDiary(loggingCandidate, grams);
+          onConfirm={(resolved) => {
+            onLogCandidateToDiary(loggingCandidate, resolved.grams, {
+              portionName: resolved.portionName,
+              portionGrams: resolved.portionGrams,
+              portionCount: resolved.portionCount,
+            });
             setLoggingCandidate(null);
           }}
         />
@@ -580,7 +599,15 @@ const CustomFoodDialog: React.FC<{
   initialFood: CustomFood | null;
   t: Translator;
   onDismiss: () => void;
-  onSave: (name: string, kcal: number, protein: number, fat: number, carbs: number) => void;
+  onSave: (
+    name: string,
+    kcal: number,
+    protein: number,
+    fat: number,
+    carbs: number,
+    portionName: string,
+    portionGrams: number | null,
+  ) => void;
 }> = ({ title, initialFood, t, onDismiss, onSave }) => {
   const [name, setName] = useState(initialFood?.name ?? '');
   const [kcalText, setKcalText] = useState(
@@ -593,6 +620,11 @@ const CustomFoodDialog: React.FC<{
   const [carbsText, setCarbsText] = useState(
     initialFood ? formatNumber(initialFood.carbsPer100g) : '0',
   );
+  const [portionGramsText, setPortionGramsText] = useState(
+    initialFood?.portionGrams && initialFood.portionGrams > 0
+      ? formatNumber(initialFood.portionGrams)
+      : '',
+  );
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const handleSave = () => {
@@ -601,11 +633,21 @@ const CustomFoodDialog: React.FC<{
     const p = proteinText.trim() === '' ? 0 : parseNonNegativeDouble(proteinText);
     const f = fatText.trim() === '' ? 0 : parseNonNegativeDouble(fatText);
     const c = carbsText.trim() === '' ? 0 : parseNonNegativeDouble(carbsText);
-    if (!trimmedName || k === null || p === null || f === null || c === null) {
+    const trimmedPortion = portionGramsText.trim();
+    const parsedPortionGrams = trimmedPortion === '' ? null : parsePortionGrams(trimmedPortion);
+    if (
+      !trimmedName ||
+      k === null ||
+      p === null ||
+      f === null ||
+      c === null ||
+      (trimmedPortion !== '' && parsedPortionGrams === null)
+    ) {
       setErrorText(t('error_invalid_numbers'));
       return;
     }
-    onSave(trimmedName, k, p, f, c);
+    // Preserve legacy portionName if present; never delete stored name.
+    onSave(trimmedName, k, p, f, c, initialFood?.portionName ?? '', parsedPortionGrams);
   };
 
   return (
@@ -698,6 +740,22 @@ const CustomFoodDialog: React.FC<{
           />
         </div>
       </label>
+      <label className="field">
+        <span className="field-label">{t('label_portion_grams_optional')}</span>
+        <div className="field-input-wrap">
+          <input
+            type="text"
+            inputMode="decimal"
+            className="field-input"
+            placeholder="50"
+            value={portionGramsText}
+            onChange={(e) => {
+              setPortionGramsText(e.target.value);
+              setErrorText(null);
+            }}
+          />
+        </div>
+      </label>
       {errorText && <div className="field-error">{errorText}</div>}
     </Modal>
   );
@@ -707,14 +765,33 @@ const LogCandidateGramsDialog: React.FC<{
   candidate: FoodCandidate;
   t: Translator;
   onDismiss: () => void;
-  onConfirm: (grams: number) => void;
+  onConfirm: (resolved: ResolvedPortionAmount) => void;
 }> = ({ candidate, t, onDismiss, onConfirm }) => {
+  const hasInitialPortion = Boolean(candidate.portionGrams && candidate.portionGrams > 0);
+  const hasDbPortion =
+    hasInitialPortion &&
+    !candidate.fromCache &&
+    (candidate.sourceType === FoodSource.USDA ||
+      candidate.sourceType === FoodSource.OPEN_FOOD_FACTS);
+
+  const [usePortionMode, setUsePortionMode] = useState(false);
   const [gramsText, setGramsText] = useState(
     formatNumber(candidate.lastGrams > 0 ? candidate.lastGrams : 100),
   );
+  const [portionCountText, setPortionCountText] = useState('1');
+  const [portionGramsText, setPortionGramsText] = useState(
+    hasInitialPortion && candidate.portionGrams ? formatNumber(candidate.portionGrams) : '',
+  );
   const [errorText, setErrorText] = useState<string | null>(null);
 
-  const parsedGrams = parsePositiveDouble(gramsText) ?? 0;
+  const resolved = resolvePortionAmount({
+    usePortionMode,
+    gramsText,
+    portionCountText,
+    portionGramsText,
+    preservedPortionName: candidate.portionName ?? '',
+  });
+  const parsedGrams = resolved?.grams ?? 0;
   const preview = calculateMacros(
     parsedGrams,
     candidate.kcalPer100g,
@@ -724,11 +801,10 @@ const LogCandidateGramsDialog: React.FC<{
   );
 
   const handleConfirm = () => {
-    const g = parsePositiveDouble(gramsText);
-    if (g === null) {
-      setErrorText(t('error_invalid_numbers'));
+    if (!resolved) {
+      setErrorText(usePortionMode ? t('portion_error_invalid') : t('error_invalid_numbers'));
     } else {
-      onConfirm(g);
+      onConfirm(resolved);
     }
   };
 
@@ -752,22 +828,32 @@ const LogCandidateGramsDialog: React.FC<{
         {candidate.fromCache && <span className="tag tag-secondary">{t('source_cache')}</span>}
       </div>
 
-      <label className="field">
-        <span className="field-label">{t('label_grams_required')}</span>
-        <div className="field-input-wrap">
-          <input
-            type="text"
-            inputMode="decimal"
-            className="field-input"
-            value={gramsText}
-            onChange={(e) => {
-              setGramsText(e.target.value);
-              setErrorText(null);
-            }}
-            autoFocus
-          />
-        </div>
-      </label>
+      <PortionAmountInput
+        usePortionMode={usePortionMode}
+        onUsePortionModeChange={(next) => {
+          setUsePortionMode(next);
+          setErrorText(null);
+        }}
+        gramsText={gramsText}
+        onGramsTextChange={(next) => {
+          setGramsText(next);
+          setErrorText(null);
+        }}
+        portionCountText={portionCountText}
+        onPortionCountTextChange={(next) => {
+          setPortionCountText(next);
+          setErrorText(null);
+        }}
+        portionGramsText={portionGramsText}
+        onPortionGramsTextChange={(next) => {
+          setPortionGramsText(next);
+          setErrorText(null);
+        }}
+        hadInitialPortion={hasInitialPortion}
+        hasDbPortion={hasDbPortion}
+        autoFocusGrams
+        t={t}
+      />
 
       <div className="banner-info">
         <div className="text-xs" style={{ fontWeight: 600 }}>

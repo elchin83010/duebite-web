@@ -10,6 +10,7 @@ import {
   type FoodSearchResult,
 } from '../domain/types';
 import type { AppDatabase } from './database';
+import { deduplicateAndRank } from '../domain/foodSearchRanking';
 import { FoodSearchService, SEARCH_TIMEOUT_MS } from '../network/foodSearchService';
 
 export const MAX_CACHE_ITEMS = 100;
@@ -52,6 +53,8 @@ export class FoodRepository {
         fromCache: false,
         barcode: custom.barcode,
         lastGrams: custom.lastGrams,
+        portionName: custom.portionName ?? '',
+        portionGrams: custom.portionGrams ?? null,
       }),
     );
 
@@ -61,7 +64,7 @@ export class FoodRepository {
 
     if (!includeRemote) {
       return {
-        items: this.mergeDeduplicated(customMatches, cacheMatches),
+        items: deduplicateAndRank(trimmed, [...customMatches, ...cacheMatches]),
         offlineFallback: false,
         warningMessage: null,
       };
@@ -103,6 +106,8 @@ export class FoodRepository {
           isFavorite: existing?.isFavorite ?? false,
           lastGrams: existing?.lastGrams ?? 100,
           barcode: item.barcode || existing?.barcode || '',
+          portionName: item.portionName?.trim() ? item.portionName : (existing?.portionName ?? ''),
+          portionGrams: item.portionGrams ?? existing?.portionGrams ?? null,
         });
       }
       await this.db.upsertCachedFoods(toCache);
@@ -119,14 +124,23 @@ export class FoodRepository {
           : null;
 
     return {
-      items: this.mergeDeduplicated(customMatches, remoteItems, cacheMatches),
+      items: deduplicateAndRank(trimmed, [...customMatches, ...remoteItems, ...cacheMatches]),
       offlineFallback: bothFailed,
       warningMessage: partialWarning,
     };
   }
 
-  async markCandidateUsed(candidate: FoodCandidate, grams: number = candidate.lastGrams): Promise<void> {
+  async markCandidateUsed(
+    candidate: FoodCandidate,
+    grams: number = candidate.lastGrams,
+    portion?: { portionName?: string; portionGrams?: number | null },
+  ): Promise<void> {
     const now = Date.now();
+    const resolvedPortionName =
+      portion?.portionName !== undefined ? portion.portionName : candidate.portionName;
+    const resolvedPortionGrams =
+      portion?.portionGrams !== undefined ? portion.portionGrams : candidate.portionGrams;
+
     if (
       candidate.sourceType === FoodSource.USDA ||
       candidate.sourceType === FoodSource.OPEN_FOOD_FACTS
@@ -147,6 +161,10 @@ export class FoodRepository {
         isFavorite: existing?.isFavorite ?? false,
         lastGrams: grams,
         barcode: candidate.barcode || existing?.barcode || '',
+        portionName: resolvedPortionName?.trim()
+          ? resolvedPortionName
+          : (existing?.portionName ?? ''),
+        portionGrams: resolvedPortionGrams ?? existing?.portionGrams ?? null,
       });
       await this.db.trimCachedFoods(MAX_CACHE_ITEMS);
     }
@@ -175,6 +193,10 @@ export class FoodRepository {
       lastGrams: grams,
       isFavorite: existingHistory?.isFavorite ?? false,
       lastUsedAt: now,
+      portionName: resolvedPortionName?.trim()
+        ? resolvedPortionName
+        : (existingHistory?.portionName ?? ''),
+      portionGrams: resolvedPortionGrams ?? existingHistory?.portionGrams ?? null,
     });
   }
 
@@ -205,6 +227,10 @@ export class FoodRepository {
       lastGrams: entry.grams,
       isFavorite: existing?.isFavorite ?? false,
       lastUsedAt: Date.now(),
+      portionName: entry.portionName?.trim()
+        ? entry.portionName
+        : (existing?.portionName ?? ''),
+      portionGrams: entry.portionGrams ?? existing?.portionGrams ?? null,
     });
   }
 
@@ -238,6 +264,10 @@ export class FoodRepository {
       lastGrams: existing?.lastGrams ?? grams,
       isFavorite: nextFav,
       lastUsedAt: existing?.lastUsedAt ?? Date.now(),
+      portionName: candidate.portionName?.trim()
+        ? candidate.portionName
+        : (existing?.portionName ?? ''),
+      portionGrams: candidate.portionGrams ?? existing?.portionGrams ?? null,
     });
     return nextFav;
   }
@@ -261,6 +291,8 @@ export class FoodRepository {
           lastGrams: custom.lastGrams > 0 ? custom.lastGrams : 100,
           sourceType: FoodSource.CUSTOM,
           fromCache: true,
+          portionName: custom.portionName ?? '',
+          portionGrams: custom.portionGrams ?? null,
         },
       };
     }
@@ -280,6 +312,8 @@ export class FoodRepository {
           lastGrams: cached.lastGrams > 0 ? cached.lastGrams : 100,
           sourceType: cached.sourceType,
           fromCache: true,
+          portionName: cached.portionName ?? '',
+          portionGrams: cached.portionGrams ?? null,
         },
       };
     }
@@ -299,6 +333,8 @@ export class FoodRepository {
           lastGrams: history.lastGrams > 0 ? history.lastGrams : 100,
           sourceType: history.sourceType,
           fromCache: true,
+          portionName: history.portionName ?? '',
+          portionGrams: history.portionGrams ?? null,
         },
       };
     }
@@ -316,6 +352,8 @@ export class FoodRepository {
     fatPer100g: number;
     carbsPer100g: number;
     sourceType: string;
+    portionName?: string;
+    portionGrams?: number | null;
   }): Promise<FoodCandidate> {
     const cleanBarcode = params.barcode.trim();
     const now = Date.now();
@@ -327,6 +365,10 @@ export class FoodRepository {
       (await this.db.getCachedFoodByKey(defaultCacheKey)) ??
       (await this.db.findCachedFoodByBarcode(cleanBarcode));
     const resolvedCacheKey = existing?.cacheKey ?? defaultCacheKey;
+    const resolvedPortionName = params.portionName?.trim()
+      ? params.portionName
+      : (existing?.portionName ?? '');
+    const resolvedPortionGrams = params.portionGrams ?? existing?.portionGrams ?? null;
 
     await this.db.upsertCachedFood({
       id: existing?.id,
@@ -343,6 +385,8 @@ export class FoodRepository {
       isFavorite: existing?.isFavorite ?? false,
       lastGrams: params.grams,
       barcode: cleanBarcode,
+      portionName: resolvedPortionName,
+      portionGrams: resolvedPortionGrams,
     });
     await this.db.trimCachedFoods(MAX_CACHE_ITEMS);
 
@@ -358,22 +402,13 @@ export class FoodRepository {
       fromCache: false,
       barcode: cleanBarcode,
       lastGrams: params.grams,
+      portionName: resolvedPortionName,
+      portionGrams: resolvedPortionGrams,
     };
-    await this.markCandidateUsed(candidate, params.grams);
+    await this.markCandidateUsed(candidate, params.grams, {
+      portionName: resolvedPortionName,
+      portionGrams: resolvedPortionGrams,
+    });
     return candidate;
-  }
-
-  private mergeDeduplicated(...lists: FoodCandidate[][]): FoodCandidate[] {
-    const seen = new Set<string>();
-    const merged: FoodCandidate[] = [];
-    for (const list of lists) {
-      for (const item of list) {
-        if (!seen.has(item.cacheKey)) {
-          seen.add(item.cacheKey);
-          merged.push(item);
-        }
-      }
-    }
-    return merged;
   }
 }

@@ -4,6 +4,10 @@ import { Modal } from '../../components/Modal';
 import type { FoodRepository } from '../../data/foodRepository';
 import {
   buildFallbackDraft,
+  calculateDraftsTotal,
+  draftFromCandidate,
+  effectiveDraftGrams,
+  replaceDraftWithCandidate,
   type AiFoodResolver,
   type AiResolvedFoodDraft,
 } from '../../domain/aiFoodResolver';
@@ -11,7 +15,6 @@ import {
   calculateMacros,
   formatNumber,
   parseNonNegativeDouble,
-  parsePositiveDouble,
 } from '../../domain/nutritionCalculator';
 import {
   ALL_MEAL_TYPES,
@@ -39,6 +42,7 @@ import {
   readImageFromClipboard,
 } from '../../util/imageUtils';
 import { SwapDatabaseFoodDialog } from '../SwapDatabaseFoodDialog';
+import { PortionAmountInput, resolvePortionAmount } from './PortionAmountInput';
 
 const OVERALL_ANALYSIS_TIMEOUT_MS = 90_000;
 
@@ -332,24 +336,7 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
 
   const reviewTotals = useMemo(() => {
     if (!drafts) return { kcal: 0, protein: 0, fat: 0, carbs: 0 };
-    let kcal = 0;
-    let protein = 0;
-    let fat = 0;
-    let carbs = 0;
-    for (const d of drafts) {
-      const m = calculateMacros(
-        parsePositiveDouble(d.gramsText) ?? 0,
-        parseNonNegativeDouble(d.kcalText) ?? 0,
-        parseNonNegativeDouble(d.proteinText) ?? 0,
-        parseNonNegativeDouble(d.fatText) ?? 0,
-        parseNonNegativeDouble(d.carbsText) ?? 0,
-      );
-      kcal += m.kcal;
-      protein += m.protein;
-      fat += m.fat;
-      carbs += m.carbs;
-    }
-    return { kcal, protein, fat, carbs };
+    return calculateDraftsTotal(drafts);
   }, [drafts]);
 
   const handleAddManualDraft = () => {
@@ -376,6 +363,10 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
         aiFallbackProtein: '0',
         aiFallbackFat: '0',
         aiFallbackCarbs: '0',
+        portionName: '',
+        portionGramsText: '',
+        portionCountText: '1',
+        usePortionMode: false,
       },
     ]);
     setErrorText(null);
@@ -383,33 +374,7 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
 
   const handleAddCandidateDraft = (chosen: FoodCandidate) => {
     const id = nextLocalIdRef.current++;
-    setDrafts((prev) => [
-      ...(prev ?? []),
-      {
-        localId: id,
-        foodName: chosen.name,
-        searchQuery: chosen.name,
-        gramsText: formatNumber(chosen.lastGrams > 0 ? chosen.lastGrams : 100),
-        kcalText: formatNumber(chosen.kcalPer100g),
-        proteinText: formatNumber(chosen.proteinPer100g),
-        fatText: formatNumber(chosen.fatPer100g),
-        carbsText: formatNumber(chosen.carbsPer100g),
-        sourceType: chosen.sourceType,
-        fromCache: chosen.fromCache,
-        matchedDbName:
-          chosen.sourceType === FoodSource.USDA || chosen.sourceType === FoodSource.OPEN_FOOD_FACTS
-            ? chosen.name
-            : null,
-        matchedCandidate: chosen,
-        isApprox: false,
-        isWeakMatch: false,
-        topSuggestions: [],
-        aiFallbackKcal: '0',
-        aiFallbackProtein: '0',
-        aiFallbackFat: '0',
-        aiFallbackCarbs: '0',
-      },
-    ]);
+    setDrafts((prev) => [...(prev ?? []), draftFromCandidate(id, chosen)]);
     setShowAddFromDbDialog(false);
     setErrorText(null);
   };
@@ -421,19 +386,25 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
 
     for (const d of drafts) {
       const name = d.foodName.trim();
-      const g = parsePositiveDouble(d.gramsText);
+      const resolvedAmount = resolvePortionAmount({
+        usePortionMode: d.usePortionMode,
+        gramsText: d.gramsText,
+        portionCountText: d.portionCountText,
+        portionGramsText: d.portionGramsText,
+        preservedPortionName: d.portionName,
+      });
       const k = parseNonNegativeDouble(d.kcalText);
       const p = d.proteinText.trim() === '' ? 0 : parseNonNegativeDouble(d.proteinText);
       const f = d.fatText.trim() === '' ? 0 : parseNonNegativeDouble(d.fatText);
       const c = d.carbsText.trim() === '' ? 0 : parseNonNegativeDouble(d.carbsText);
-      if (!name || g === null || k === null || p === null || f === null || c === null) {
-        setErrorText(t('error_invalid_numbers'));
+      if (!name || !resolvedAmount || k === null || p === null || f === null || c === null) {
+        setErrorText(d.usePortionMode && !resolvedAmount ? t('portion_error_invalid') : t('error_invalid_numbers'));
         return;
       }
       validatedEntries.push({
         dateKey: selectedDateKey,
         foodName: name,
-        grams: g,
+        grams: resolvedAmount.grams,
         kcalPer100g: k,
         proteinPer100g: p,
         fatPer100g: f,
@@ -444,9 +415,16 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
         mealType: selectedMealType,
         dbProductName: d.matchedDbName ?? '',
         barcode: d.matchedCandidate?.barcode ?? '',
+        portionName: resolvedAmount.portionName,
+        portionGrams: resolvedAmount.portionGrams,
+        portionCount: resolvedAmount.portionCount,
       });
       if (d.matchedCandidate) {
-        usedCandidates.push(d.matchedCandidate);
+        usedCandidates.push({
+          ...d.matchedCandidate,
+          portionName: resolvedAmount.portionName || d.matchedCandidate.portionName,
+          portionGrams: resolvedAmount.portionGrams ?? d.matchedCandidate.portionGrams,
+        });
       }
     }
     onSaveEntries(validatedEntries, usedCandidates);
@@ -667,18 +645,7 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
                 prev
                   ? prev.map((it) =>
                       it.localId === draft.localId
-                        ? {
-                            ...it,
-                            kcalText: formatNumber(candidate.kcalPer100g),
-                            proteinText: formatNumber(candidate.proteinPer100g),
-                            fatText: formatNumber(candidate.fatPer100g),
-                            carbsText: formatNumber(candidate.carbsPer100g),
-                            sourceType: candidate.sourceType,
-                            fromCache: candidate.fromCache,
-                            matchedDbName: candidate.name,
-                            matchedCandidate: candidate,
-                            isApprox: true,
-                          }
+                        ? { ...replaceDraftWithCandidate(it, candidate), isWeakMatch: it.isWeakMatch, isApprox: true }
                         : it,
                     )
                   : prev,
@@ -741,20 +708,7 @@ export const AiFoodAnalyzeDialog: React.FC<AiFoodAnalyzeDialogProps> = ({
             setDrafts((prev) =>
               prev
                 ? prev.map((it) =>
-                    it.localId === swapTargetId
-                      ? {
-                          ...it,
-                          kcalText: formatNumber(chosen.kcalPer100g),
-                          proteinText: formatNumber(chosen.proteinPer100g),
-                          fatText: formatNumber(chosen.fatPer100g),
-                          carbsText: formatNumber(chosen.carbsPer100g),
-                          sourceType: chosen.sourceType,
-                          fromCache: chosen.fromCache,
-                          matchedDbName: chosen.name,
-                          matchedCandidate: chosen,
-                          isApprox: it.isApprox,
-                        }
-                      : it,
+                    it.localId === swapTargetId ? replaceDraftWithCandidate(it, chosen) : it,
                   )
                 : prev,
             );
@@ -787,7 +741,7 @@ const AiEditableDraftCard: React.FC<{
   onRemove: () => void;
 }> = ({ draft, t, onChange, onPickSuggestion, onPickAiEstimate, onSwapDb, onRemove }) => {
   const preview = calculateMacros(
-    parsePositiveDouble(draft.gramsText) ?? 0,
+    effectiveDraftGrams(draft) ?? 0,
     parseNonNegativeDouble(draft.kcalText) ?? 0,
     parseNonNegativeDouble(draft.proteinText) ?? 0,
     parseNonNegativeDouble(draft.fatText) ?? 0,
@@ -865,32 +819,35 @@ const AiEditableDraftCard: React.FC<{
         </div>
       </label>
 
-      <div className="grid-2">
-        <label className="field">
-          <span className="field-label">{t('label_grams_required')}</span>
-          <div className="field-input-wrap">
-            <input
-              type="text"
-              inputMode="decimal"
-              className="field-input"
-              value={draft.gramsText}
-              onChange={(e) => onChange({ ...draft, gramsText: e.target.value })}
-            />
-          </div>
-        </label>
-        <label className="field">
-          <span className="field-label">{t('macro_kcal_short')} / 100</span>
-          <div className="field-input-wrap">
-            <input
-              type="text"
-              inputMode="decimal"
-              className="field-input"
-              value={draft.kcalText}
-              onChange={(e) => onChange({ ...draft, kcalText: e.target.value })}
-            />
-          </div>
-        </label>
-      </div>
+      <PortionAmountInput
+        usePortionMode={draft.usePortionMode}
+        onUsePortionModeChange={(next) => onChange({ ...draft, usePortionMode: next })}
+        gramsText={draft.gramsText}
+        onGramsTextChange={(next) => onChange({ ...draft, gramsText: next })}
+        portionCountText={draft.portionCountText}
+        onPortionCountTextChange={(next) => onChange({ ...draft, portionCountText: next })}
+        portionGramsText={draft.portionGramsText}
+        onPortionGramsTextChange={(next) => onChange({ ...draft, portionGramsText: next })}
+        hadInitialPortion={Boolean(draft.portionGramsText.trim())}
+        hasDbPortion={Boolean(
+          draft.matchedCandidate?.portionGrams && draft.matchedCandidate.portionGrams > 0,
+        )}
+        compact
+        t={t}
+      />
+
+      <label className="field">
+        <span className="field-label">{t('macro_kcal_short')} / 100</span>
+        <div className="field-input-wrap">
+          <input
+            type="text"
+            inputMode="decimal"
+            className="field-input"
+            value={draft.kcalText}
+            onChange={(e) => onChange({ ...draft, kcalText: e.target.value })}
+          />
+        </div>
+      </label>
 
       <div className="grid-3">
         <label className="field">

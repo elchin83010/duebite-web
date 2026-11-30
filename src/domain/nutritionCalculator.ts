@@ -50,6 +50,10 @@ export function calculateDayTotals(entries: readonly DiaryEntry[]): MacroTotals 
   return { kcal, protein, fat, carbs };
 }
 
+export const MAX_GRAMS = 100_000;
+export const MAX_PORTION_COUNT = 10_000;
+export const MAX_PORTION_GRAMS = 50_000;
+
 export function parseNonNegativeDouble(raw: string): number | null {
   const normalized = raw.trim().replace(',', '.');
   if (normalized.length === 0) return null;
@@ -65,6 +69,36 @@ export function parsePositiveDouble(raw: string): number | null {
   const parsed = parseNonNegativeDouble(raw);
   if (parsed === null || parsed <= 0) return null;
   return parsed;
+}
+
+export function parsePositiveGrams(raw: string): number | null {
+  const parsed = parsePositiveDouble(raw);
+  return parsed !== null && parsed <= MAX_GRAMS ? parsed : null;
+}
+
+export function parsePortionCount(raw: string): number | null {
+  const parsed = parsePositiveDouble(raw);
+  return parsed !== null && parsed <= MAX_PORTION_COUNT ? parsed : null;
+}
+
+export function parsePortionGrams(raw: string): number | null {
+  const parsed = parsePositiveDouble(raw);
+  return parsed !== null && parsed <= MAX_PORTION_GRAMS ? parsed : null;
+}
+
+export function calculateGramsFromPortions(
+  count: number | null | undefined,
+  portionGrams: number | null | undefined,
+): number | null {
+  if (count === null || count === undefined || portionGrams === null || portionGrams === undefined) {
+    return null;
+  }
+  if (!Number.isFinite(count) || !Number.isFinite(portionGrams)) return null;
+  if (count <= 0 || portionGrams <= 0) return null;
+  if (count > MAX_PORTION_COUNT || portionGrams > MAX_PORTION_GRAMS) return null;
+  const total = count * portionGrams;
+  if (!Number.isFinite(total) || total <= 0 || total > MAX_GRAMS) return null;
+  return total;
 }
 
 export function formatNumber(value: number, decimals = 1): string {

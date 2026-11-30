@@ -28,14 +28,23 @@ describe('AiFoodResolver.evaluateCandidates', () => {
     expect(res.bestStrong?.name).toBe('Chicken breast, cooked, roasted');
   });
 
-  it('penalizes isolated patty/sauce when user asked for a whole dish like cheeseburger', () => {
+  it('rejects isolated patty/sauce when user asked for a whole dish like cheeseburger', () => {
     const res = evaluateCandidates('cheeseburger with bun', [
       makeCandidate('Beef patty cooked', FoodSource.USDA),
       makeCandidate('Burger sauce dressing', FoodSource.OPEN_FOOD_FACTS),
     ]);
+    expect(res.confidence).toBe('NONE');
+    expect(res.bestStrong).toBeNull();
+    expect(res.suggestions).toHaveLength(0);
+  });
+
+  it('returns WEAK suggestions without auto-selecting when a token overlaps but whole-dish check fails', () => {
+    const res = evaluateCandidates('burger with bun', [
+      makeCandidate('Burger patty cooked', FoodSource.USDA),
+    ]);
     expect(res.confidence).toBe('WEAK');
     expect(res.bestStrong).toBeNull();
-    expect(res.suggestions).toHaveLength(2);
+    expect(res.suggestions).toHaveLength(1);
   });
 
   it('matches whole cheeseburger when present', () => {
@@ -45,5 +54,38 @@ describe('AiFoodResolver.evaluateCandidates', () => {
     ]);
     expect(res.confidence).toBe('STRONG');
     expect(res.bestStrong?.name).toBe('Cheeseburger');
+  });
+
+  it('never matches Boba spread to Tea, hot, with milk (category mismatch spread vs drink)', () => {
+    const res = evaluateCandidates(
+      'milk tea',
+      [makeCandidate('Tea, hot, with milk', FoodSource.USDA)],
+      'Boba spread',
+    );
+    expect(res.confidence).toBe('NONE');
+    expect(res.bestStrong).toBeNull();
+    expect(res.suggestions).toHaveLength(0);
+
+    const directRes = evaluateCandidates(
+      'boba milk tea spread',
+      [makeCandidate('Tea, hot, with milk', FoodSource.USDA)],
+      'Boba spread',
+    );
+    expect(directRes.confidence).toBe('NONE');
+    expect(directRes.bestStrong).toBeNull();
+    expect(directRes.suggestions).toHaveLength(0);
+  });
+
+  it('offers relevant spread option as WEAK or STRONG when an actual spread candidate exists', () => {
+    const res = evaluateCandidates(
+      'boba milk tea spread',
+      [
+        makeCandidate('Tea, hot, with milk', FoodSource.USDA),
+        makeCandidate('Milk tea cream spread', FoodSource.OPEN_FOOD_FACTS),
+      ],
+      'Boba spread',
+    );
+    expect(res.bestStrong?.name).not.toBe('Tea, hot, with milk');
+    expect(res.suggestions.map((s) => s.name)).toEqual(['Milk tea cream spread']);
   });
 });
