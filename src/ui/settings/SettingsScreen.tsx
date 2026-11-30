@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Modal } from '../../components/Modal';
 import { parseBackupJson, type DueBiteBackup, type ImportMode } from '../../data/backupService';
+import { ONBOARDING_STEP_GEMINI } from '../../data/onboardingStorage';
 import {
   ALTERNATIVE_GEMINI_MODELS,
   DEFAULT_GEMINI_MODEL,
@@ -36,6 +37,7 @@ export interface SettingsScreenProps {
   }) => void;
   onExportBackup: () => Promise<void>;
   onImportBackup: (backup: DueBiteBackup, mode: ImportMode) => Promise<void>;
+  onOpenOnboarding?: (initialStep?: number) => void;
 }
 
 function mapReason(reason: GeminiErrorReason | null, t: Translator): string {
@@ -75,6 +77,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onSaveSettings,
   onExportBackup,
   onImportBackup,
+  onOpenOnboarding,
 }) => {
   const [goalText, setGoalText] = useState(String(initialDailyGoal));
   const [proteinGoalText, setProteinGoalText] = useState(
@@ -112,6 +115,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   useEffect(() => {
     setAddActivityToGoal(initialAddActivityToGoal);
   }, [initialAddActivityToGoal]);
+
+  useEffect(() => {
+    setGeminiKey(initialGeminiKey);
+  }, [initialGeminiKey]);
+
+  useEffect(() => {
+    setUsdaKey(initialUsdaKey);
+  }, [initialUsdaKey]);
 
   useEffect(() => {
     return () => {
@@ -321,6 +332,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </button>
           </div>
           <span className="field-support">{t('support_gemini_key')}</span>
+          {onOpenOnboarding && (
+            <div>
+              <button
+                type="button"
+                className="btn btn-text text-xs"
+                style={{ paddingLeft: 0 }}
+                onClick={() => onOpenOnboarding(ONBOARDING_STEP_GEMINI)}
+              >
+                {t('gemini_guide_btn_open')}
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="field">
@@ -487,6 +510,25 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </div>
         {importError && <div className="field-error">{importError}</div>}
       </section>
+
+      {/* Tutorial / Onboarding Card */}
+      {onOpenOnboarding && (
+        <section className="card stack-sm" style={{ padding: 16 }}>
+          <h2 style={{ margin: 0, fontSize: '1rem', fontWeight: 600 }}>
+            {t('onboarding_settings_title')}
+          </h2>
+          <div className="muted text-xs">{t('onboarding_settings_desc')}</div>
+          <div style={{ marginTop: 4 }}>
+            <button
+              type="button"
+              className="btn btn-tonal btn-full"
+              onClick={() => onOpenOnboarding(0)}
+            >
+              {t('onboarding_settings_btn_open')}
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Attribution Card */}
       <section className="card stack-sm" style={{ padding: 16 }}>

@@ -977,6 +977,47 @@ select {
   justify-content: center;
 }
 
+/* Onboarding Modal */
+.onboarding-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.onboarding-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.onboarding-lang-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.onboarding-lang-btn {
+  min-height: 48px;
+}
+
+.onboarding-feature-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.onboarding-feature-list li {
+  color: var(--md-on-surface);
+}
+
 .dev-link-row {
   display: flex;
   flex-direction: column;

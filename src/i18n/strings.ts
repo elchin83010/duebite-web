@@ -330,6 +330,57 @@ const en = {
   about_made_by: 'Made by elchin83010',
   about_contact_email_label: 'Email',
   about_github_label: 'GitHub',
+
+  // First-Launch Tutorial / Onboarding
+  onboarding_step_indicator: 'Step {0} of {1}',
+  onboarding_btn_back: 'Back',
+  onboarding_btn_next: 'Next',
+  onboarding_btn_skip: 'Skip',
+  onboarding_btn_done: 'Done',
+  onboarding_settings_title: 'Tutorial & setup guide',
+  onboarding_settings_desc: 'Reopen the first-launch walkthrough at any time without affecting your saved data.',
+  onboarding_settings_btn_open: 'Open tutorial',
+  gemini_guide_btn_open: 'How to get a Gemini key',
+  gemini_guide_btn_open_aistudio: 'Open aistudio.google.com/apikey',
+  gemini_guide_btn_verify: 'Verify',
+
+  onboarding_lang_title: 'Welcome to DueBite',
+  onboarding_lang_desc: 'Choose your interface language (your system language is selected by default). You can change it later in Settings.',
+
+  onboarding_features_title: 'What DueBite can do',
+  onboarding_features_intro: 'Everything you need to track nutrition right in your browser:',
+  onboarding_feature_diary: 'Diary by meals with weights in g and pcs, plus one-tap repeat and meal copying.',
+  onboarding_feature_foods: 'Foods search in USDA and Open Food Facts, offline cache, custom products, and recipes (dishes).',
+  onboarding_feature_barcode: 'Barcode scanner via camera (on HTTPS) plus manual barcode entry.',
+  onboarding_feature_ai: 'Optional AI food recognition from text or photo (paste or drag & drop) with full editing before saving.',
+  onboarding_feature_progress: 'Activity tracking, 7-day calorie & protein charts, body weight log, and JSON backup export/import.',
+
+  onboarding_goals_title: 'Daily goals',
+  onboarding_goals_desc: 'Set optional targets shown on the Diary summary card. You can skip or change them later in Settings.',
+
+  onboarding_gemini_title: 'Gemini API key (optional)',
+  onboarding_gemini_intro: 'Only needed for AI food recognition by text or photo:',
+  onboarding_gemini_step_1: '1. Open Google AI Studio and sign in with your Google account:',
+  onboarding_gemini_step_2: '2. Tap "Create API key" and copy the generated key.',
+  onboarding_gemini_step_3: '3. Paste it below and tap "Verify" (optional).',
+  onboarding_gemini_optional_note: 'You can skip this: Diary, USDA / Open Food Facts search, barcode scanner, custom dishes, Activity, and Progress charts all work without a Gemini key.',
+
+  onboarding_usda_title: 'USDA API key (optional)',
+  onboarding_usda_desc: 'USDA FoodData Central search already works out of the box using DEMO_KEY, which has a request rate limit. Add your own free key only if you search frequently.',
+  onboarding_usda_optional_note: 'Leave this field blank if you do not need a personal USDA key right now.',
+
+  onboarding_privacy_title: 'Privacy & local storage',
+  onboarding_privacy_local: 'Your diary, custom products, dishes, activity, weight, and settings are stored locally in this browser (IndexedDB and localStorage).',
+  onboarding_privacy_keys: 'API keys are masked in inputs, stored only in this browser (not hardware-encrypted — anyone with access to this browser profile or DevTools can read them), and are never included in JSON backups.',
+  onboarding_privacy_ai: 'Meal text or photos are sent directly to Google Gemini only when you tap "Analyze" (and a short test request is sent when you tap "Verify").',
+
+  onboarding_pwa_title: 'Add to Home Screen',
+  onboarding_pwa_intro: 'Install DueBite as a web app for quick launch and offline access:',
+  onboarding_pwa_ios_title: 'iPhone / iPad (Safari)',
+  onboarding_pwa_ios_steps: 'Open DueBite in Safari → tap the Share button → select "Add to Home Screen" → tap "Add".',
+  onboarding_pwa_android_title: 'Android (Chrome)',
+  onboarding_pwa_android_steps: 'Open the browser menu (⋮) → tap "Install app" or "Add to Home screen" → confirm.',
+  onboarding_pwa_desktop_note: 'On desktop Chrome or Edge you can also use the install icon in the address bar.',
 } as const;
 
 export type StringKey = keyof typeof en;
@@ -662,6 +713,57 @@ const ru: Record<StringKey, string> = {
   about_made_by: 'Сделано elchin83010',
   about_contact_email_label: 'Почта',
   about_github_label: 'GitHub',
+
+  // Обучение при первом запуске
+  onboarding_step_indicator: 'Шаг {0} из {1}',
+  onboarding_btn_back: 'Назад',
+  onboarding_btn_next: 'Далее',
+  onboarding_btn_skip: 'Пропустить',
+  onboarding_btn_done: 'Готово',
+  onboarding_settings_title: 'Обучение и настройка',
+  onboarding_settings_desc: 'Можно снова открыть туториал первого запуска в любой момент — ваши данные не изменятся.',
+  onboarding_settings_btn_open: 'Открыть обучение',
+  gemini_guide_btn_open: 'Как получить ключ Gemini',
+  gemini_guide_btn_open_aistudio: 'Открыть aistudio.google.com/apikey',
+  gemini_guide_btn_verify: 'Проверить',
+
+  onboarding_lang_title: 'Добро пожаловать в DueBite',
+  onboarding_lang_desc: 'Выберите язык интерфейса (по умолчанию выбран язык системы). Позже его можно сменить в Настройках.',
+
+  onboarding_features_title: 'Что умеет DueBite',
+  onboarding_features_intro: 'Всё для учёта питания прямо в браузере:',
+  onboarding_feature_diary: 'Дневник по приёмам пищи, вес в г и шт, быстрый повтор и копирование приёмов пищи.',
+  onboarding_feature_foods: 'Поиск в базах USDA и Open Food Facts, офлайн-кэш, свои продукты и блюда (рецепты).',
+  onboarding_feature_barcode: 'Сканер штрихкодов через камеру (на HTTPS) и ручной ввод кода.',
+  onboarding_feature_ai: 'Необязательное распознавание еды через ИИ по тексту или фото (вставка/перетаскивание) с правкой до сохранения.',
+  onboarding_feature_progress: 'Учёт активности, графики калорий и белка за 7 дней, вес тела и экспорт/импорт JSON.',
+
+  onboarding_goals_title: 'Дневная цель',
+  onboarding_goals_desc: 'Укажите необязательные цели — они появятся в карточке итога в Дневнике. Можно пропустить или изменить позже в Настройках.',
+
+  onboarding_gemini_title: 'Ключ Gemini (необязательно)',
+  onboarding_gemini_intro: 'Нужен только для распознавания еды по тексту или фото:',
+  onboarding_gemini_step_1: '1. Откройте Google AI Studio и войдите в аккаунт Google:',
+  onboarding_gemini_step_2: '2. Нажмите «Create API key» и скопируйте созданный ключ.',
+  onboarding_gemini_step_3: '3. Вставьте ключ ниже и при желании нажмите «Проверить».',
+  onboarding_gemini_optional_note: 'Можно пропустить: Дневник, поиск в USDA / Open Food Facts, сканер штрихкодов, свои блюда, Активность и Графики полностью работают без ключа Gemini.',
+
+  onboarding_usda_title: 'Ключ USDA (необязательно)',
+  onboarding_usda_desc: 'Поиск в USDA FoodData Central уже работает через встроенный DEMO_KEY (у него есть лимит запросов). Свой бесплатный ключ нужен только при частых поисках.',
+  onboarding_usda_optional_note: 'Если личный ключ USDA сейчас не нужен, просто оставьте поле пустым.',
+
+  onboarding_privacy_title: 'Приватность и хранение',
+  onboarding_privacy_local: 'Дневник, продукты, блюда, активность, вес и настройки хранятся локально в этом браузере (IndexedDB и localStorage).',
+  onboarding_privacy_keys: 'Ключи API скрыты при вводе и хранятся только в этом браузере (без аппаратного шифрования — их может прочитать тот, у кого есть доступ к этому профилю браузера или DevTools). В экспорт JSON ключи не попадают.',
+  onboarding_privacy_ai: 'Текст и фото еды отправляются напрямую в Google Gemini только при нажатии «Разобрать» (а при нажатии «Проверить» уходит короткий тестовый запрос).',
+
+  onboarding_pwa_title: 'Добавить на экран «Домой»',
+  onboarding_pwa_intro: 'Установите DueBite как веб-приложение для быстрого запуска и офлайн-работы:',
+  onboarding_pwa_ios_title: 'iPhone / iPad (Safari)',
+  onboarding_pwa_ios_steps: 'Откройте DueBite в Safari → нажмите «Поделиться» → выберите «На экран „Домой“» → нажмите «Добавить».',
+  onboarding_pwa_android_title: 'Android (Chrome)',
+  onboarding_pwa_android_steps: 'Откройте меню браузера (⋮) → нажмите «Установить приложение» или «Добавить на главный экран» → подтвердите.',
+  onboarding_pwa_desktop_note: 'На компьютере в Chrome или Edge приложение также можно установить через значок установки в адресной строке.',
 };
 
 const tr: Record<StringKey, string> = {
@@ -992,6 +1094,57 @@ const tr: Record<StringKey, string> = {
   about_made_by: 'elchin83010 tarafından yapıldı',
   about_contact_email_label: 'E-posta',
   about_github_label: 'GitHub',
+
+  // İlk Açılış Rehberi
+  onboarding_step_indicator: 'Adım {0} / {1}',
+  onboarding_btn_back: 'Geri',
+  onboarding_btn_next: 'İleri',
+  onboarding_btn_skip: 'Atla',
+  onboarding_btn_done: 'Bitti',
+  onboarding_settings_title: 'Rehber ve kurulum',
+  onboarding_settings_desc: 'İlk açılış rehberini kayıtlı verilerinizi etkilemeden istediğiniz zaman yeniden açabilirsiniz.',
+  onboarding_settings_btn_open: 'Rehberi aç',
+  gemini_guide_btn_open: 'Gemini anahtarı nasıl alınır',
+  gemini_guide_btn_open_aistudio: 'aistudio.google.com/apikey aç',
+  gemini_guide_btn_verify: 'Doğrula',
+
+  onboarding_lang_title: "DueBite'a hoş geldiniz",
+  onboarding_lang_desc: 'Arayüz dilini seçin (varsayılan olarak sistem dili seçilidir). Daha sonra Ayarlar bölümünden değiştirebilirsiniz.',
+
+  onboarding_features_title: 'DueBite neler yapabilir',
+  onboarding_features_intro: 'Tarayıcınızda beslenme takibi için gereken her şey:',
+  onboarding_feature_diary: 'Öğün bazlı Günlük, g ve adet cinsinden ağırlık, tek dokunuşla tekrarlama ve öğün kopyalama.',
+  onboarding_feature_foods: 'USDA ve Open Food Facts veritabanlarında arama, çevrimdışı önbellek, özel ürünler ve yemek tarifleri.',
+  onboarding_feature_barcode: 'Kamera ile barkod tarayıcı (HTTPS üzerinde) ve manuel barkod girişi.',
+  onboarding_feature_ai: 'Metin veya fotoğraftan isteğe bağlı YZ yiyecek tanıma (yapıştır / sürükle-bırak) ve kaydetmeden önce düzenleme.',
+  onboarding_feature_progress: 'Aktivite takibi, 7 günlük kalori ve protein grafikleri, vücut ağırlığı kaydı ve JSON yedekleme.',
+
+  onboarding_goals_title: 'Günlük hedefler',
+  onboarding_goals_desc: 'Günlük özet kartında gösterilecek isteğe bağlı hedefleri belirleyin. Atlayabilir veya daha sonra Ayarlar bölümünden değiştirebilirsiniz.',
+
+  onboarding_gemini_title: 'Gemini API anahtarı (isteğe bağlı)',
+  onboarding_gemini_intro: 'Yalnızca metin veya fotoğrafla YZ yiyecek tanıma için gereklidir:',
+  onboarding_gemini_step_1: '1. Google AI Studio sayfasını açın ve Google hesabınızla giriş yapın:',
+  onboarding_gemini_step_2: '2. "Create API key" düğmesine dokunun ve oluşturulan anahtarı kopyalayın.',
+  onboarding_gemini_step_3: '3. Aşağıya yapıştırın ve isterseniz "Doğrula" düğmesine dokunun.',
+  onboarding_gemini_optional_note: 'Atlayabilirsiniz: Günlük, USDA / Open Food Facts araması, barkod tarayıcı, özel yemekler, Aktivite ve Grafikler Gemini anahtarı olmadan da tam çalışır.',
+
+  onboarding_usda_title: 'USDA API anahtarı (isteğe bağlı)',
+  onboarding_usda_desc: 'USDA FoodData Central araması yerleşik DEMO_KEY ile (istek limiti dahilinde) hemen çalışır. Kendi ücretsiz anahtarınızı yalnızca sık arama yapıyorsanız ekleyin.',
+  onboarding_usda_optional_note: 'Şu an kişisel USDA anahtarına ihtiyacınız yoksa alanı boş bırakabilirsiniz.',
+
+  onboarding_privacy_title: 'Gizlilik ve yerel depolama',
+  onboarding_privacy_local: 'Günlük, özel ürünler, yemekler, aktivite, kilo ve ayarlar yalnızca bu tarayıcıda (IndexedDB ve localStorage) saklanır.',
+  onboarding_privacy_keys: 'API anahtarları giriş alanlarında gizlenir, yalnızca bu tarayıcıda saklanır (donanım şifreli değildir — bu tarayıcı profiline veya DevTools erişimine sahip kişiler okuyabilir) ve JSON yedeklerine asla eklenmez.',
+  onboarding_privacy_ai: 'Öğün metni veya fotoğrafları yalnızca "Analiz et" düğmesine dokunduğunuzda doğrudan Google Gemini hizmetine gönderilir ("Doğrula" düğmesi kısa bir test isteği gönderir).',
+
+  onboarding_pwa_title: 'Ana Ekrana Ekle',
+  onboarding_pwa_intro: 'Hızlı erişim ve çevrimdışı kullanım için DueBite uygulamasını ana ekranınıza ekleyin:',
+  onboarding_pwa_ios_title: 'iPhone / iPad (Safari)',
+  onboarding_pwa_ios_steps: 'DueBite sayfasını Safari ile açın → Paylaş düğmesine dokunun → "Ana Ekrana Ekle" seçeneğini seçin → "Ekle"ye dokunun.',
+  onboarding_pwa_android_title: 'Android (Chrome)',
+  onboarding_pwa_android_steps: 'Tarayıcı menüsünü (⋮) açın → "Uygulamayı yükle" veya "Ana ekrana ekle" seçeneğine dokunun → onaylayın.',
+  onboarding_pwa_desktop_note: 'Masaüstü Chrome veya Edge tarayıcılarında adres çubuğundaki yükleme simgesini de kullanabilirsiniz.',
 };
 
 export const STRINGS: Record<SupportedLanguage, Record<StringKey, string>> = {

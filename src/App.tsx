@@ -15,6 +15,10 @@ import {
 } from './data/backupService';
 import { AppDatabase } from './data/database';
 import { FoodRepository } from './data/foodRepository';
+import {
+  OnboardingStorage,
+  shouldAutoShowOnboarding,
+} from './data/onboardingStorage';
 import { SettingsStorage, type AppSettings } from './data/settingsStorage';
 import { AiFoodResolver } from './domain/aiFoodResolver';
 import { formatNumber, todayDateKey } from './domain/nutritionCalculator';
@@ -37,6 +41,7 @@ import type { SupportedLanguage } from './i18n/strings';
 import { FoodSearchService } from './network/foodSearchService';
 import { GeminiFoodClient } from './network/geminiFoodClient';
 import { DeveloperInfoDialog } from './ui/DeveloperInfoDialog';
+import { OnboardingModal } from './ui/OnboardingModal';
 import { AiFoodAnalyzeDialog } from './ui/diary/AiFoodDialog';
 import { BarcodeProductDialog, type BarcodeSavedPayload } from './ui/diary/BarcodeProductDialog';
 import { DiaryScreen } from './ui/diary/DiaryScreen';
@@ -87,6 +92,9 @@ export const App: React.FC<AppProps> = ({
   const [dailyProteinGoalG, setDailyProteinGoalG] = useState<number | null>(null);
   const [addActivityToGoal, setAddActivityToGoal] = useState(false);
   const [showDeveloperInfo, setShowDeveloperInfo] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [onboardingInitialStep, setOnboardingInitialStep] = useState(0);
+  const [onboardingPersistProgress, setOnboardingPersistProgress] = useState(false);
 
   const [entries, setEntries] = useState<DiaryEntry[]>([]);
   const [activities, setActivities] = useState<ActivityEntry[]>([]);
@@ -182,6 +190,55 @@ export const App: React.FC<AppProps> = ({
   useEffect(() => {
     void refreshLibraries();
   }, [refreshLibraries]);
+
+  // First-launch onboarding check: show only for truly fresh users (no existing data).
+  useEffect(() => {
+    let active = true;
+    const checkOnboarding = async () => {
+      if (OnboardingStorage.isCompleted()) return;
+      const [
+        allDiary,
+        allCustomFoods,
+        allCustomDishes,
+        allWeights,
+        allActivities,
+        allHistory,
+      ] = await Promise.all([
+        db.getAllDiaryEntries(),
+        db.getAllCustomFoods(),
+        db.getAllCustomDishes(),
+        db.getAllBodyWeights(),
+        db.getAllActivities(),
+        db.getAllFoodHistory(),
+      ]);
+      if (!active) return;
+      const currentSettings = SettingsStorage.loadAll();
+      const shouldShow = shouldAutoShowOnboarding({
+        isCompleted: OnboardingStorage.isCompleted(),
+        existingData: {
+          diaryCount: allDiary.length,
+          customFoodCount: allCustomFoods.length,
+          customDishCount: allCustomDishes.length,
+          bodyWeightCount: allWeights.length,
+          activityCount: allActivities.length,
+          historyCount: allHistory.length,
+          hasGeminiKey: currentSettings.geminiApiKey.trim().length > 0,
+          hasUsdaKey: currentSettings.usdaApiKey.trim().length > 0,
+        },
+      });
+      if (shouldShow) {
+        setOnboardingInitialStep(OnboardingStorage.getSavedStep());
+        setOnboardingPersistProgress(true);
+        setShowOnboarding(true);
+      } else {
+        OnboardingStorage.markCompleted();
+      }
+    };
+    void checkOnboarding();
+    return () => {
+      active = false;
+    };
+  }, [db]);
 
   const showSnackbar = useCallback(
     (
@@ -413,6 +470,49 @@ export const App: React.FC<AppProps> = ({
   const handleLanguageChange = useCallback((next: SupportedLanguage) => {
     setLanguage(next);
     saveLanguage(next);
+  }, []);
+
+  const handleOpenOnboarding = useCallback((startStep = 0) => {
+    setOnboardingInitialStep(startStep);
+    setOnboardingPersistProgress(false);
+    setShowOnboarding(true);
+  }, []);
+
+  const handleOnboardingStepChange = useCallback(
+    (nextStep: number) => {
+      if (onboardingPersistProgress) {
+        OnboardingStorage.saveStep(nextStep);
+      }
+    },
+    [onboardingPersistProgress],
+  );
+
+  const handleOnboardingFinishOrSkip = useCallback(() => {
+    OnboardingStorage.markCompleted();
+    setShowOnboarding(false);
+    setOnboardingPersistProgress(false);
+  }, []);
+
+  const handleOnboardingSaveGoals = useCallback(
+    async (dailyGoal: number, proteinGoalG: number | null) => {
+      SettingsStorage.setDailyKcalGoal(dailyGoal);
+      await db.setDailyProteinGoal(proteinGoalG);
+      setSettings((prev) => ({ ...prev, dailyKcalGoal: Math.max(0, Math.round(dailyGoal)) }));
+      setDailyProteinGoalG(proteinGoalG);
+    },
+    [db],
+  );
+
+  const handleOnboardingSaveGeminiKey = useCallback((apiKey: string) => {
+    const trimmed = apiKey.trim();
+    SettingsStorage.setGeminiApiKey(trimmed);
+    setSettings((prev) => ({ ...prev, geminiApiKey: trimmed }));
+  }, []);
+
+  const handleOnboardingSaveUsdaKey = useCallback((apiKey: string) => {
+    const trimmed = apiKey.trim();
+    SettingsStorage.setUsdaApiKey(trimmed);
+    setSettings((prev) => ({ ...prev, usdaApiKey: trimmed }));
   }, []);
 
   const handleSaveSettings = useCallback(
@@ -712,9 +812,33 @@ export const App: React.FC<AppProps> = ({
             onSaveSettings={(params) => void handleSaveSettings(params)}
             onExportBackup={handleExportBackup}
             onImportBackup={handleImportBackup}
+            onOpenOnboarding={handleOpenOnboarding}
           />
         )}
       </main>
+
+      {showOnboarding && (
+        <OnboardingModal
+          initialStep={onboardingInitialStep}
+          currentLanguage={language}
+          initialDailyGoal={settings.dailyKcalGoal}
+          initialDailyProteinGoal={dailyProteinGoalG}
+          initialGeminiKey={settings.geminiApiKey}
+          currentGeminiModel={settings.geminiModel}
+          initialUsdaKey={settings.usdaApiKey}
+          t={t}
+          onStepChange={handleOnboardingStepChange}
+          onLanguageSelected={handleLanguageChange}
+          onSaveGoals={handleOnboardingSaveGoals}
+          onSaveGeminiKey={handleOnboardingSaveGeminiKey}
+          onSaveUsdaKey={handleOnboardingSaveUsdaKey}
+          onTestGeminiConnection={(apiKey, model, signal) =>
+            geminiClient.testConnection({ apiKey, modelName: model, signal })
+          }
+          onFinish={handleOnboardingFinishOrSkip}
+          onSkip={handleOnboardingFinishOrSkip}
+        />
+      )}
 
       {showDeveloperInfo && (
         <DeveloperInfoDialog t={t} onDismiss={() => setShowDeveloperInfo(false)} />

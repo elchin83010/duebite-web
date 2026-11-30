@@ -15,6 +15,7 @@ describe('Diary and Foods screens', () => {
     dbSeq += 1;
     localStorage.clear();
     localStorage.setItem('duebite_app_language', 'en');
+    localStorage.setItem('duebite_onboarding_completed', 'true');
     db = new AppDatabase(`duebite_ui_test_${Date.now()}_${dbSeq}`);
   });
 
