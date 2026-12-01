@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
 import { AppDatabase } from '../../data/database';
-import { todayDateKey } from '../../domain/nutritionCalculator';
+import { shiftDateKey, todayDateKey } from '../../domain/nutritionCalculator';
 import { FoodSource, MealType } from '../../domain/types';
 import { FoodSearchService } from '../../network/foodSearchService';
 
@@ -26,7 +26,8 @@ describe('Diary and Foods screens', () => {
   it('adds a manual diary entry, computes totals, deletes with Undo, and restores it', async () => {
     render(<App database={db} foodSearchService={new FoodSearchService()} />);
 
-    expect(await screen.findByText('Nothing logged for this day')).toBeInTheDocument();
+    const activePage = await screen.findByTestId('diary-active-page');
+    expect(await within(activePage).findByText('Nothing logged for this day')).toBeInTheDocument();
 
     // Open FAB -> Enter manually
     fireEvent.click(screen.getByLabelText('Add to diary'));
@@ -44,19 +45,19 @@ describe('Diary and Foods screens', () => {
     fireEvent.click(screen.getByText('Save'));
 
     await waitFor(() => {
-      expect(screen.getByText('Oatmeal')).toBeInTheDocument();
+      expect(within(activePage).getByText('Oatmeal')).toBeInTheDocument();
     });
     // 150g * 350 / 100 = 525 kcal
-    expect(screen.getByText('525 kcal')).toBeInTheDocument();
+    expect(within(activePage).getByText('525 kcal')).toBeInTheDocument();
 
     // Delete and click Undo
-    fireEvent.click(screen.getByLabelText('Delete'));
+    fireEvent.click(within(activePage).getByLabelText('Delete'));
     await waitFor(() => {
-      expect(screen.getByText('Nothing logged for this day')).toBeInTheDocument();
+      expect(within(activePage).getByText('Nothing logged for this day')).toBeInTheDocument();
     });
     fireEvent.click(screen.getByText('Undo'));
     await waitFor(() => {
-      expect(screen.getByText('Oatmeal')).toBeInTheDocument();
+      expect(within(activePage).getByText('Oatmeal')).toBeInTheDocument();
     });
   });
 
@@ -239,5 +240,160 @@ describe('Diary and Foods screens', () => {
     expect(githubLink).toHaveAttribute('href', 'https://github.com/elchin83010');
     expect(githubLink).toHaveAttribute('target', '_blank');
     expect(githubLink.getAttribute('rel')).toContain('noopener');
+  });
+
+  it('shares the exact same Recent source and order between Diary + menu and Foods tab, and deleted items stay deleted', async () => {
+    const today = todayDateKey();
+    await db.upsertFoodHistory({
+      historyKey: 'ai_estimate:boba spread',
+      foodName: 'Boba spread',
+      dbProductName: '',
+      barcode: '',
+      kcalPer100g: 420,
+      proteinPer100g: 4,
+      fatPer100g: 22,
+      carbsPer100g: 52,
+      sourceType: FoodSource.AI_ESTIMATE,
+      lastGrams: 30,
+      isFavorite: false,
+      lastUsedAt: 2000,
+    });
+    await db.upsertFoodHistory({
+      historyKey: 'manual:oats',
+      foodName: 'Oats',
+      dbProductName: '',
+      barcode: '',
+      kcalPer100g: 370,
+      proteinPer100g: 12,
+      fatPer100g: 6,
+      carbsPer100g: 60,
+      sourceType: FoodSource.MANUAL,
+      lastGrams: 50,
+      isFavorite: false,
+      lastUsedAt: 1000,
+    });
+
+    // Ensure today has a diary entry so we don't confuse with empty state
+    await db.insertDiaryEntry({
+      dateKey: today,
+      foodName: 'Boba spread',
+      grams: 30,
+      kcalPer100g: 420,
+      proteinPer100g: 4,
+      fatPer100g: 22,
+      carbsPer100g: 52,
+      sourceType: FoodSource.AI_ESTIMATE,
+      isApprox: true,
+      createdAt: 2000,
+      mealType: MealType.SNACK,
+      dbProductName: '',
+      barcode: '',
+    });
+
+    render(<App database={db} foodSearchService={new FoodSearchService()} />);
+    expect(await screen.findByText('Boba spread')).toBeInTheDocument();
+
+    // 1. Check Diary "+" dialog Recent order: Boba spread first, Oats second
+    fireEvent.click(screen.getByLabelText('Add to diary'));
+    const addDialog = await screen.findByRole('dialog');
+    expect(within(addDialog).getByText('Boba spread')).toBeInTheDocument();
+    expect(within(addDialog).getByText('Oats')).toBeInTheDocument();
+    fireEvent.click(within(addDialog).getByText('Cancel'));
+
+    // 2. Switch to Foods tab -> Boba spread and Oats appear in Recent in the same order
+    fireEvent.click(screen.getByText('Foods'));
+    expect(await screen.findByText('Recent')).toBeInTheDocument();
+    const bobaEl = screen.getByText('Boba spread');
+    const oatsEl = screen.getByText('Oats');
+    expect(bobaEl.compareDocumentPosition(oatsEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // 3. Delete Boba spread from Recent on Foods tab -> removed from both Foods and Diary "+" menu
+    const bobaCard = bobaEl.closest('.card') as HTMLElement;
+    fireEvent.click(within(bobaCard).getByLabelText('Delete'));
+    await waitFor(() => {
+      expect(screen.queryByText('Boba spread')).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Diary'));
+    fireEvent.click(screen.getByLabelText('Add to diary'));
+    const addDialogAfter = await screen.findByRole('dialog');
+    expect(within(addDialogAfter).queryByText('Boba spread')).not.toBeInTheDocument();
+    expect(within(addDialogAfter).getByText('Oats')).toBeInTheDocument();
+  });
+
+  it('shows explicit Today button only off today, supports swipe day navigation, and copies past entries to today with Undo', async () => {
+    const today = todayDateKey();
+    const yesterday = shiftDateKey(today, -1);
+
+    await db.insertDiaryEntry({
+      dateKey: yesterday,
+      foodName: 'Yesterday Toast',
+      grams: 60,
+      kcalPer100g: 260,
+      proteinPer100g: 9,
+      fatPer100g: 3,
+      carbsPer100g: 49,
+      sourceType: FoodSource.MANUAL,
+      isApprox: false,
+      createdAt: 1000,
+      mealType: MealType.BREAKFAST,
+      dbProductName: '',
+      barcode: '',
+    });
+
+    render(<App database={db} foodSearchService={new FoodSearchService()} />);
+
+    // On today: Today return button is NOT shown
+    const activePageToday = await screen.findByTestId('diary-active-page');
+    expect(await within(activePageToday).findByText('Nothing logged for this day')).toBeInTheDocument();
+    expect(screen.queryByTestId('btn-back-to-today')).not.toBeInTheDocument();
+
+    // Edge touch (clientX = 10) must NOT trigger swipe (preserves system back gesture)
+    const viewport = screen.getByTestId('diary-pager-viewport');
+    fireEvent.touchStart(viewport, { touches: [{ clientX: 10, clientY: 200 }] });
+    fireEvent.touchMove(viewport, { touches: [{ clientX: 160, clientY: 205 }] });
+    fireEvent.touchEnd(viewport);
+    expect(screen.queryByTestId('btn-back-to-today')).not.toBeInTheDocument();
+
+    // Vertical scroll must NOT trigger swipe
+    fireEvent.touchStart(viewport, { touches: [{ clientX: 180, clientY: 200 }] });
+    fireEvent.touchMove(viewport, { touches: [{ clientX: 190, clientY: 360 }] });
+    fireEvent.touchEnd(viewport);
+    expect(screen.queryByTestId('btn-back-to-today')).not.toBeInTheDocument();
+
+    // Swipe right (from x=60 to x=220) -> goes to Yesterday
+    fireEvent.touchStart(viewport, { touches: [{ clientX: 60, clientY: 200 }] });
+    fireEvent.touchMove(viewport, { touches: [{ clientX: 220, clientY: 205 }] });
+    fireEvent.touchEnd(viewport);
+
+    // Explicit Today button appears and Yesterday Toast is visible
+    expect(await screen.findByTestId('btn-back-to-today')).toBeInTheDocument();
+    expect(await screen.findByText('Yesterday Toast')).toBeInTheDocument();
+
+    // Copy meal to today via "Add to today" button on meal header
+    fireEvent.click(screen.getByText('Add to today'));
+    const copyDialog = await screen.findByRole('dialog');
+    expect(within(copyDialog).getByText('Yesterday Toast')).toBeInTheDocument();
+    fireEvent.click(within(copyDialog).getByText('Copy (1)'));
+
+    await waitFor(() => {
+      expect(screen.getByText('Added to today: 1')).toBeInTheDocument();
+    });
+
+    // Source day unchanged; Today now has 1 entry
+    expect(await db.getDiaryEntriesForDate(yesterday)).toHaveLength(1);
+    expect(await db.getDiaryEntriesForDate(today)).toHaveLength(1);
+
+    // Clicking Undo removes the copied entry from Today
+    fireEvent.click(screen.getByText('Undo'));
+    await waitFor(async () => {
+      expect(await db.getDiaryEntriesForDate(today)).toHaveLength(0);
+    });
+
+    // Clicking explicit Today button returns to Today and hides the Today button
+    fireEvent.click(screen.getByTestId('btn-back-to-today'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('btn-back-to-today')).not.toBeInTheDocument();
+    });
   });
 });

@@ -381,6 +381,14 @@ const en = {
   onboarding_pwa_android_title: 'Android (Chrome)',
   onboarding_pwa_android_steps: 'Open the browser menu (⋮) → tap "Install app" or "Add to Home screen" → confirm.',
   onboarding_pwa_desktop_note: 'On desktop Chrome or Edge you can also use the install icon in the address bar.',
+
+  // Recent, Today button, Copy to today, Pager
+  foods_recent_empty: 'No recent products yet. Products you log to the diary appear here.',
+  action_add_to_today: 'Add to today',
+  copy_to_today_title: 'Add to today',
+  copy_to_today_snackbar: 'Added to today: {0}',
+  cd_back_to_today: 'Back to today',
+  loading_label: 'Loading…',
 } as const;
 
 export type StringKey = keyof typeof en;
@@ -764,6 +772,14 @@ const ru: Record<StringKey, string> = {
   onboarding_pwa_android_title: 'Android (Chrome)',
   onboarding_pwa_android_steps: 'Откройте меню браузера (⋮) → нажмите «Установить приложение» или «Добавить на главный экран» → подтвердите.',
   onboarding_pwa_desktop_note: 'На компьютере в Chrome или Edge приложение также можно установить через значок установки в адресной строке.',
+
+  // Недавние, кнопка Сегодня, Копирование на сегодня, Пейджер
+  foods_recent_empty: 'Недавних продуктов пока нет. Здесь появляются продукты, добавленные в дневник.',
+  action_add_to_today: 'Добавить на сегодня',
+  copy_to_today_title: 'Добавить на сегодня',
+  copy_to_today_snackbar: 'Добавлено на сегодня: {0}',
+  cd_back_to_today: 'Вернуться к сегодня',
+  loading_label: 'Загрузка…',
 };
 
 const tr: Record<StringKey, string> = {
@@ -1145,6 +1161,14 @@ const tr: Record<StringKey, string> = {
   onboarding_pwa_android_title: 'Android (Chrome)',
   onboarding_pwa_android_steps: 'Tarayıcı menüsünü (⋮) açın → "Uygulamayı yükle" veya "Ana ekrana ekle" seçeneğine dokunun → onaylayın.',
   onboarding_pwa_desktop_note: 'Masaüstü Chrome veya Edge tarayıcılarında adres çubuğundaki yükleme simgesini de kullanabilirsiniz.',
+
+  // Son kullanılanlar, Bugün düğmesi, Bugüne ekle, Sayfalama
+  foods_recent_empty: 'Henüz son eklenen ürün yok. Günlüğe eklediğiniz ürünler burada görünür.',
+  action_add_to_today: 'Bugüne ekle',
+  copy_to_today_title: 'Bugüne ekle',
+  copy_to_today_snackbar: 'Bugüne eklendi: {0}',
+  cd_back_to_today: 'Bugüne dön',
+  loading_label: 'Yükleniyor…',
 };
 
 export const STRINGS: Record<SupportedLanguage, Record<StringKey, string>> = {

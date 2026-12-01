@@ -357,3 +357,49 @@ export function cachedFoodToCandidate(cached: CachedFood): FoodCandidate {
     portionGrams: cached.portionGrams ?? null,
   };
 }
+
+export function foodHistoryToCandidate(history: FoodHistory): FoodCandidate {
+  const displayName = history.dbProductName.trim() || history.foodName;
+  return {
+    cacheKey: history.historyKey,
+    name: displayName,
+    brand: '',
+    kcalPer100g: history.kcalPer100g,
+    proteinPer100g: history.proteinPer100g,
+    fatPer100g: history.fatPer100g,
+    carbsPer100g: history.carbsPer100g,
+    sourceType: history.sourceType,
+    fromCache:
+      history.sourceType === FoodSource.USDA ||
+      history.sourceType === FoodSource.OPEN_FOOD_FACTS,
+    barcode: history.barcode,
+    lastGrams: history.lastGrams > 0 ? history.lastGrams : 100,
+    portionName: history.portionName ?? '',
+    portionGrams: history.portionGrams ?? null,
+  };
+}
+
+/**
+ * Shared Recent foods selector used by both the Diary "+" Add dialog and the Foods tab
+ * so both places always read from the exact same `food_history` source and order.
+ */
+export function getUniqueRecentFoods(
+  recentFoods: readonly FoodHistory[],
+  limit = 20,
+): FoodHistory[] {
+  const seenKeys = new Set<string>();
+  const seenNames = new Set<string>();
+  const out: FoodHistory[] = [];
+  for (const item of recentFoods) {
+    if (item.lastUsedAt <= 0) continue;
+    const normName = item.foodName.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (seenKeys.has(item.historyKey) || (normName && seenNames.has(normName))) {
+      continue;
+    }
+    seenKeys.add(item.historyKey);
+    if (normName) seenNames.add(normName);
+    out.push(item);
+    if (out.length >= limit) break;
+  }
+  return out;
+}

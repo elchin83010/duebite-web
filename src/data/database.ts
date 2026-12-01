@@ -160,17 +160,20 @@ export class AppDatabase {
     return db.put('diary_entries', copy);
   }
 
-  async insertDiaryEntries(entries: DiaryEntry[]): Promise<void> {
+  async insertDiaryEntries(entries: DiaryEntry[]): Promise<number[]> {
     const db = await this.dbPromise;
     const tx = db.transaction('diary_entries', 'readwrite');
+    const ids: number[] = [];
     for (const entry of entries) {
       const copy = { ...entry };
       if (copy.id === undefined || copy.id === 0) {
         delete copy.id;
       }
-      await tx.store.put(copy);
+      const id = await tx.store.put(copy);
+      ids.push(id);
     }
     await tx.done;
+    return ids;
   }
 
   async updateDiaryEntry(entry: DiaryEntry): Promise<void> {
@@ -365,6 +368,11 @@ export class AppDatabase {
     const existing = await db.get('food_history', historyKey);
     if (!existing) return;
     await db.put('food_history', { ...existing, isFavorite });
+  }
+
+  async deleteFoodHistory(historyKey: string): Promise<void> {
+    const db = await this.dbPromise;
+    await db.delete('food_history', historyKey);
   }
 
   // --- App Settings (IndexedDB) ---

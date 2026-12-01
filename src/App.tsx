@@ -21,7 +21,7 @@ import {
 } from './data/onboardingStorage';
 import { SettingsStorage, type AppSettings } from './data/settingsStorage';
 import { AiFoodResolver } from './domain/aiFoodResolver';
-import { formatNumber, todayDateKey } from './domain/nutritionCalculator';
+import { formatNumber, shiftDateKey, todayDateKey } from './domain/nutritionCalculator';
 import {
   FoodSource,
   activityTypeLabelKey,
@@ -86,6 +86,7 @@ export const App: React.FC<AppProps> = ({
   );
 
   const [selectedTab, setSelectedTab] = useState<TabKey>('diary');
+  const [todayKey, setTodayKey] = useState<string>(() => todayDateKey());
   const [selectedDateKey, setSelectedDateKey] = useState<string>(() => todayDateKey());
   const [language, setLanguage] = useState<SupportedLanguage>(() => getSavedLanguage());
   const [settings, setSettings] = useState<AppSettings>(() => SettingsStorage.loadAll());
@@ -96,8 +97,9 @@ export const App: React.FC<AppProps> = ({
   const [onboardingInitialStep, setOnboardingInitialStep] = useState(0);
   const [onboardingPersistProgress, setOnboardingPersistProgress] = useState(false);
 
-  const [entries, setEntries] = useState<DiaryEntry[]>([]);
-  const [activities, setActivities] = useState<ActivityEntry[]>([]);
+  const [dayCache, setDayCache] = useState<
+    Record<string, { entries: DiaryEntry[]; activities: ActivityEntry[] }>
+  >({});
   const [customFoods, setCustomFoods] = useState<CustomFood[]>([]);
   const [customDishes, setCustomDishes] = useState<CustomDish[]>([]);
   const [cachedFoods, setCachedFoods] = useState<CachedFood[]>([]);
@@ -149,16 +151,61 @@ export const App: React.FC<AppProps> = ({
     return latest && latest.weightKg > 0 ? latest.weightKg : null;
   }, [bodyWeights]);
 
-  const refreshDiary = useCallback(
+  // Keep todayKey accurate across midnight / tab resume
+  useEffect(() => {
+    const syncToday = () => {
+      const current = todayDateKey();
+      setTodayKey((prev) => (prev === current ? prev : current));
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncToday();
+    };
+    window.addEventListener('focus', syncToday);
+    document.addEventListener('visibilitychange', onVisibility);
+    const interval = window.setInterval(syncToday, 30_000);
+    return () => {
+      window.removeEventListener('focus', syncToday);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  const loadDayData = useCallback(
     async (dateKey: string) => {
       const [rows, dayActivities] = await Promise.all([
         db.getDiaryEntriesForDate(dateKey),
         db.getActivitiesForDate(dateKey),
       ]);
-      setEntries(rows);
-      setActivities(dayActivities);
+      return { entries: rows, activities: dayActivities };
     },
     [db],
+  );
+
+  const refreshDiary = useCallback(
+    async (dateKey: string) => {
+      const prevKey = shiftDateKey(dateKey, -1);
+      const nextKey = shiftDateKey(dateKey, 1);
+      const [currentData, prevData, nextData] = await Promise.all([
+        loadDayData(dateKey),
+        loadDayData(prevKey),
+        loadDayData(nextKey),
+      ]);
+      setDayCache((prev) => ({
+        ...prev,
+        [dateKey]: currentData,
+        [prevKey]: prevData,
+        [nextKey]: nextData,
+      }));
+    },
+    [loadDayData],
+  );
+
+  const refreshSingleDay = useCallback(
+    async (dateKey: string) => {
+      const data = await loadDayData(dateKey);
+      setDayCache((prev) => ({ ...prev, [dateKey]: data }));
+    },
+    [loadDayData],
   );
 
   const refreshLibraries = useCallback(async () => {
@@ -367,6 +414,14 @@ export const App: React.FC<AppProps> = ({
     [foodRepository, refreshLibraries],
   );
 
+  const handleDeleteHistory = useCallback(
+    async (history: FoodHistory) => {
+      await db.deleteFoodHistory(history.historyKey);
+      await refreshLibraries();
+    },
+    [db, refreshLibraries],
+  );
+
   const handleToggleCandidateFavorite = useCallback(
     async (candidate: FoodCandidate) => {
       await foodRepository.toggleCandidateFavorite(candidate, candidate.lastGrams);
@@ -395,6 +450,7 @@ export const App: React.FC<AppProps> = ({
     async (food: CustomFood) => {
       if (food.id === undefined) return;
       await db.deleteCustomFood(food.id);
+      await db.deleteFoodHistory(`custom:${food.id}`);
       await refreshLibraries();
     },
     [db, refreshLibraries],
@@ -571,6 +627,7 @@ export const App: React.FC<AppProps> = ({
       }));
       setLanguage(backup.settings.language);
       saveLanguage(backup.settings.language);
+      setDayCache({});
       await Promise.all([refreshDiary(selectedDateKey), refreshLibraries()]);
       showSnackbar(createTranslator(backup.settings.language)('snackbar_import_ok'));
     },
@@ -611,17 +668,29 @@ export const App: React.FC<AppProps> = ({
   const handleCopyEntriesToDate = useCallback(
     async (targetDateKey: string, entriesToInsert: DiaryEntry[]) => {
       if (entriesToInsert.length === 0) return;
-      await db.insertDiaryEntries(entriesToInsert);
+      const insertedIds = await db.insertDiaryEntries(entriesToInsert);
       for (const entry of entriesToInsert) {
         await foodRepository.recordDiaryEntryUsed(entry);
       }
-      if (targetDateKey === selectedDateKey) {
-        await refreshDiary(selectedDateKey);
-      }
-      await refreshLibraries();
-      showSnackbar(t('copy_success_snackbar', entriesToInsert.length));
+      await Promise.all([refreshSingleDay(targetDateKey), refreshLibraries()]);
+      const isToToday = targetDateKey === todayKey;
+      const msg = isToToday
+        ? t('copy_to_today_snackbar', entriesToInsert.length)
+        : t('copy_success_snackbar', entriesToInsert.length);
+      showSnackbar(msg, {
+        actionLabel: t('btn_undo'),
+        durationMs: 6000,
+        onAction: () => {
+          void (async () => {
+            for (const id of insertedIds) {
+              await db.deleteDiaryEntry(id);
+            }
+            await refreshSingleDay(targetDateKey);
+          })();
+        },
+      });
     },
-    [db, foodRepository, refreshDiary, refreshLibraries, selectedDateKey, showSnackbar, t],
+    [db, foodRepository, refreshLibraries, refreshSingleDay, showSnackbar, t, todayKey],
   );
 
   const handleOpenAiAnalyze = useCallback((mealType: MealTypeValue) => {
@@ -720,9 +789,9 @@ export const App: React.FC<AppProps> = ({
         {selectedTab === 'diary' && (
           <DiaryScreen
             selectedDateKey={selectedDateKey}
+            todayKey={todayKey}
             onDateChange={setSelectedDateKey}
-            entries={entries}
-            activities={activities}
+            dayCache={dayCache}
             customFoods={customFoods}
             customDishes={customDishes}
             recentFoods={recentFoods}
@@ -743,11 +812,12 @@ export const App: React.FC<AppProps> = ({
             onUpdateActivity={(entry) => void handleUpdateActivity(entry)}
             onDeleteActivity={(entry) => void handleDeleteActivity(entry)}
             onToggleHistoryFavorite={(history) => void handleToggleHistoryFavorite(history)}
+            onDeleteHistory={(history) => void handleDeleteHistory(history)}
             onOpenAiAnalyze={handleOpenAiAnalyze}
             onOpenBarcodeScan={handleOpenBarcodeScan}
             onLoadEntriesForDate={handleLoadEntriesForDate}
             onCopyEntriesToDate={(targetDate, list) =>
-              void handleCopyEntriesToDate(targetDate, list)
+              handleCopyEntriesToDate(targetDate, list)
             }
           />
         )}
@@ -757,11 +827,15 @@ export const App: React.FC<AppProps> = ({
             customFoods={customFoods}
             customDishes={customDishes}
             cachedFoods={cachedFoods}
+            recentFoods={recentFoods}
+            favoriteFoods={favoriteFoods}
             foodRepository={foodRepository}
             usdaApiKey={settings.usdaApiKey}
             favoriteKeys={favoriteKeys}
             t={t}
             onToggleFavorite={(candidate) => void handleToggleCandidateFavorite(candidate)}
+            onToggleHistoryFavorite={(history) => void handleToggleHistoryFavorite(history)}
+            onDeleteHistory={(history) => void handleDeleteHistory(history)}
             onInsertCustomFood={(food) => void handleInsertCustomFood(food)}
             onUpdateCustomFood={(food) => void handleUpdateCustomFood(food)}
             onDeleteCustomFood={(food) => void handleDeleteCustomFood(food)}

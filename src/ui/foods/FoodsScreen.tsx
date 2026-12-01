@@ -19,12 +19,15 @@ import {
 import {
   FoodSource,
   cachedFoodToCandidate,
+  foodHistoryToCandidate,
   foodSourceLabelKey,
+  getUniqueRecentFoods,
   historyKeyFor,
   type CachedFood,
   type CustomDish,
   type CustomFood,
   type FoodCandidate,
+  type FoodHistory,
   type FoodSearchResult,
 } from '../../domain/types';
 import type { Translator } from '../../i18n/locale';
@@ -41,11 +44,15 @@ export interface FoodsScreenProps {
   customFoods: CustomFood[];
   customDishes: CustomDish[];
   cachedFoods: CachedFood[];
+  recentFoods: FoodHistory[];
+  favoriteFoods: FoodHistory[];
   foodRepository: FoodRepository;
   usdaApiKey: string;
   favoriteKeys: Set<string>;
   t: Translator;
   onToggleFavorite: (candidate: FoodCandidate) => void;
+  onToggleHistoryFavorite: (history: FoodHistory) => void;
+  onDeleteHistory: (history: FoodHistory) => void;
   onInsertCustomFood: (food: CustomFood) => void;
   onUpdateCustomFood: (food: CustomFood) => void;
   onDeleteCustomFood: (food: CustomFood) => void;
@@ -63,11 +70,15 @@ export const FoodsScreen: React.FC<FoodsScreenProps> = ({
   customFoods,
   customDishes,
   cachedFoods,
+  recentFoods,
+  favoriteFoods,
   foodRepository,
   usdaApiKey,
   favoriteKeys,
   t,
   onToggleFavorite,
+  onToggleHistoryFavorite,
+  onDeleteHistory,
   onInsertCustomFood,
   onUpdateCustomFood,
   onDeleteCustomFood,
@@ -105,6 +116,8 @@ export const FoodsScreen: React.FC<FoodsScreenProps> = ({
       setIsSearching(false);
     }
   };
+
+  const uniqueRecentFoods = useMemo(() => getUniqueRecentFoods(recentFoods, 20), [recentFoods]);
 
   const filteredSearchItems = useMemo(() => {
     const list = searchResult?.items ?? [];
@@ -405,6 +418,55 @@ export const FoodsScreen: React.FC<FoodsScreenProps> = ({
             })
           )}
 
+          {/* Favorites (from shared food_history) */}
+          {favoriteFoods.length > 0 && (
+            <>
+              <h3 style={{ margin: '8px 0 0', fontSize: '1rem', fontWeight: 700 }}>
+                {t('section_favorites')}
+              </h3>
+              {favoriteFoods.map((history) => {
+                const candidate = foodHistoryToCandidate(history);
+                return (
+                  <SearchFoodCard
+                    key={`fav_${history.historyKey}`}
+                    candidate={candidate}
+                    isFavorite
+                    t={t}
+                    onToggleFavorite={() => onToggleHistoryFavorite(history)}
+                    onLog={() => setLoggingCandidate(candidate)}
+                  />
+                );
+              })}
+            </>
+          )}
+
+          {/* Recent (same shared source and order as Diary "+" menu) */}
+          <h3 style={{ margin: '8px 0 0', fontSize: '1rem', fontWeight: 700 }}>
+            {t('section_recent')}
+          </h3>
+
+          {uniqueRecentFoods.length === 0 ? (
+            <div className="card-subtle muted text-sm" style={{ padding: 16 }}>
+              {t('foods_recent_empty')}
+            </div>
+          ) : (
+            uniqueRecentFoods.map((history) => {
+              const candidate = foodHistoryToCandidate(history);
+              const isFavorite = favoriteKeys.has(history.historyKey) || history.isFavorite;
+              return (
+                <SearchFoodCard
+                  key={`recent_${history.historyKey}`}
+                  candidate={candidate}
+                  isFavorite={isFavorite}
+                  t={t}
+                  onToggleFavorite={() => onToggleHistoryFavorite(history)}
+                  onLog={() => setLoggingCandidate(candidate)}
+                  onDelete={() => onDeleteHistory(history)}
+                />
+              );
+            })
+          )}
+
           {/* Offline Cache */}
           <h3 style={{ margin: '8px 0 0', fontSize: '1rem', fontWeight: 700 }}>
             {t('foods_cache_title', cachedFoods.length)}
@@ -554,7 +616,8 @@ const SearchFoodCard: React.FC<{
   t: Translator;
   onToggleFavorite: () => void;
   onLog: () => void;
-}> = ({ candidate, isFavorite, t, onToggleFavorite, onLog }) => (
+  onDelete?: () => void;
+}> = ({ candidate, isFavorite, t, onToggleFavorite, onLog, onDelete }) => (
   <div className="card row" style={{ padding: '10px 12px' }}>
     <div style={{ flex: 1, minWidth: 0 }}>
       <div style={{ fontWeight: 600, fontSize: '0.94rem', wordBreak: 'break-word' }}>
@@ -591,6 +654,17 @@ const SearchFoodCard: React.FC<{
     >
       {t('btn_add_to_diary')}
     </button>
+    {onDelete && (
+      <button
+        type="button"
+        className="icon-btn icon-btn-sm"
+        aria-label={t('cd_delete')}
+        title={t('cd_delete')}
+        onClick={onDelete}
+      >
+        <IconDelete size={18} />
+      </button>
+    )}
   </div>
 );
 

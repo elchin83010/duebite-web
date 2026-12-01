@@ -55,7 +55,9 @@ describe('CopyMealsModal & classifyCopyItems', () => {
           dateKey === '2026-11-29' ? yesterdayEntries : todayEntries
         }
         onDismiss={() => {}}
-        onConfirmCopy={(date, items) => copied.push({ date, items })}
+        onConfirmCopy={(date, items) => {
+          copied.push({ date, items });
+        }}
       />,
     );
 
@@ -70,5 +72,65 @@ describe('CopyMealsModal & classifyCopyItems', () => {
     expect(copied).toHaveLength(1);
     expect(copied[0].date).toBe('2026-11-30');
     expect(copied[0].items.map((i) => i.foodName)).toEqual(['Banana']);
+  });
+
+  it('supports Add to today with grams/pieces editing, meal selection, and double-submit guard', async () => {
+    const pastEntries = [
+      makeEntry({
+        id: 5,
+        dateKey: '2026-11-28',
+        foodName: 'Boiled Egg',
+        grams: 120,
+        kcalPer100g: 155,
+        mealType: MealType.BREAKFAST,
+        portionCount: 2,
+        portionGrams: 60,
+      }),
+    ];
+    const resolvers: Array<() => void> = [];
+    const copied: Array<{ date: string; items: DiaryEntry[] }> = [];
+
+    render(
+      <CopyMealsModal
+        mode={{
+          kind: 'to_today',
+          sourceDateKey: '2026-11-28',
+          targetDateKey: '2026-11-30',
+          sourceEntries: pastEntries,
+          defaultMealType: MealType.BREAKFAST,
+        }}
+        language="en"
+        t={createTranslator('en')}
+        loadEntriesForDate={async () => []}
+        onDismiss={() => {}}
+        onConfirmCopy={(date, items) =>
+          new Promise<void>((resolve) => {
+            copied.push({ date, items });
+            resolvers.push(resolve);
+          })
+        }
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Boiled Egg')).toBeInTheDocument();
+    });
+
+    // Change target meal to Lunch and pieces count to 3 (3 * 60g = 180g)
+    fireEvent.click(screen.getByText('Lunch'));
+    fireEvent.change(screen.getByLabelText('Count *'), { target: { value: '3' } });
+
+    const confirmBtn = screen.getByText('Copy (1)');
+    // Rapid double click should only trigger 1 submission
+    fireEvent.click(confirmBtn);
+    fireEvent.click(confirmBtn);
+
+    expect(copied).toHaveLength(1);
+    expect(copied[0].date).toBe('2026-11-30');
+    expect(copied[0].items[0].mealType).toBe(MealType.LUNCH);
+    expect(copied[0].items[0].grams).toBe(180);
+    expect(copied[0].items[0].portionCount).toBe(3);
+
+    resolvers.forEach((r) => r());
   });
 });
